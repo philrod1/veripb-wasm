@@ -48,6 +48,9 @@ echo "== cake_pb_cp: $asm, CakeML ${cakeml_commit:0:7}"
 
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/veripb-wasm-target}"
 (cd "$root/cake-service" && cargo build --release --locked)
+# A new file, not one overwritten in place: macOS kills a signed binary
+# whose contents change under its cached signature.
+rm -f "$bin/cake-service"
 cp "$CARGO_TARGET_DIR/release/cake-service" "$bin/cake-service"
 
 ls -l "$bin"

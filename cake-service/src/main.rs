@@ -103,15 +103,15 @@ async fn main() -> ExitCode {
     }
     let binary = std::path::absolute(options.cake.unwrap()).expect("absolute path");
     let cake = Cake::new(binary, sandbox, options.limits.clone());
+    let place = if options.sandbox { " in the sandbox" } else { "" };
     let version = match read_version(&cake).await {
         Ok(version) => version,
         Err(e) => {
-            eprintln!("cake-service: cake_pb_cp did not run in the sandbox: {e}");
+            eprintln!("cake-service: cake_pb_cp did not run{place}: {e}");
             return ExitCode::FAILURE;
         }
     };
     if options.self_test {
-        let place = if options.sandbox { " in the sandbox" } else { "" };
         println!("cake_pb_cp ran{place}:\n{}", version.join("\n"));
         return ExitCode::SUCCESS;
     }

@@ -158,12 +158,17 @@ impl Cake {
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         let cpu = self.limits.seconds;
-        let address_space = (self.limits.heap_mib + self.limits.stack_mib + 256) * MIB;
+        // macOS cannot lower the address-space limit (EINVAL), so there
+        // only CakeML's own heap and stack sizes bound the memory used.
+        let address_space = cfg!(target_os = "linux")
+            .then(|| (self.limits.heap_mib + self.limits.stack_mib + 256) * MIB);
         // SAFETY: only async-signal-safe calls (setrlimit) between fork and exec.
         unsafe {
             command.pre_exec(move || {
                 limit(libc::RLIMIT_CPU, cpu, cpu + 1)?;
-                limit(libc::RLIMIT_AS, address_space, address_space)?;
+                if let Some(bytes) = address_space {
+                    limit(libc::RLIMIT_AS, bytes, bytes)?;
+                }
                 limit(libc::RLIMIT_CORE, 0, 0)?;
                 limit(libc::RLIMIT_FSIZE, MIB, MIB)?;
                 limit(libc::RLIMIT_NOFILE, 64, 64)?;

@@ -661,7 +661,7 @@ Isolation and limits:
   unshared (no network, a new PID namespace), all capabilities dropped, a
   clean environment, and nothing mounted but itself and that directory,
   read-only. Resource limits: CPU time (`--time-limit`, 60 s; wall clock
-  twice that), address space (CakeML heap + stack + 256 MiB; `--heap` 1024
+  twice that), address space (Linux; CakeML heap + stack + 256 MiB; `--heap` 1024
   MiB, `--stack` 256 MiB, passed as `CML_HEAP_SIZE` and
   `CML_STACK_SIZE`), no core dumps, 1 MiB files, 64 descriptors.
   Output past its limit (`--opb-limit` 64 MiB for an encoding, 1 MiB for a
