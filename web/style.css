@@ -463,24 +463,20 @@ aside input[type=file] { display: none; }
   border-bottom: 1px solid var(--border); max-height: 40%; overflow: auto;
 }
 .solver-errors[hidden] { display: none; }
-/* Certify: the CakePB-CP chain's progress and verdict */
-.solver-certificate {
-  padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--border); border-left: 3px solid var(--muted);
-  max-height: 40%; overflow: auto;
-}
-.solver-certificate[hidden] { display: none; }
-.solver-certificate.verified { border-left-color: var(--ok); }
-.solver-certificate.failed { border-left-color: var(--error); }
-.solver-certificate.stale { opacity: 0.55; }
+/* Certify (Extras tab): the CakePB-CP chain's progress and verdict */
+.certificate { padding: 0.1rem 0 0.1rem 0.6rem; border-left: 3px solid var(--muted); margin-bottom: 0.4rem; }
+.certificate.verified { border-left-color: var(--ok); }
+.certificate.failed { border-left-color: var(--error); }
+.certificate.stale { opacity: 0.55; }
 .cert-head { display: flex; gap: 0.6rem; align-items: baseline; }
 .cert-label { font-weight: 600; white-space: nowrap; }
 .cert-verdict { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-word; }
-.solver-certificate.running .cert-verdict { color: var(--muted); }
-.solver-certificate.verified .cert-label::after { content: " ✓"; color: var(--ok); }
-.solver-certificate.verified .cert-verdict { color: var(--echo); }
-.solver-certificate.failed .cert-verdict { color: var(--error); }
+.certificate.running .cert-verdict { color: var(--muted); }
+.certificate.verified .cert-label::after { content: " ✓"; color: var(--ok); }
+.certificate.verified .cert-verdict { color: var(--echo); }
+.certificate.failed .cert-verdict { color: var(--error); }
 .cert-detail { color: var(--muted); font-size: 0.85em; margin-top: 0.2rem; word-break: break-word; }
-.cert-output { margin: 0.4rem 0 0; white-space: pre-wrap; word-break: break-word; font-size: 0.85em; }
+.cert-output { margin: 0.4rem 0 0; max-height: 16rem; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 0.85em; }
 .solver-output { flex: 1; min-height: 0; overflow: auto; padding: 0.25rem 0; position: relative; overscroll-behavior-x: none; }
 @media (max-width: 700px) {
   .solver-main { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }

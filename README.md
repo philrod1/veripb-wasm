@@ -314,26 +314,8 @@ Solver tab:
 - **Verify ▸:** once the model in the editor has been solved, shows the
   Verify tab and runs `:instance <stem>` there, which loads `<stem>.opb`
   and sources `<stem>.pbp`. Editing the model disables it until the next
-  solve. If the REPL is busy, Output says so and nothing is run.
-- **Certify:** shown only when the page's server has the CakePB-CP service
-  (`api/cake/version` answers). Once the model in the editor has been
-  solved, checks the proof with CakePB-CP, in three steps shown as they run:
-  1. the service encodes the model with `cake_pb_cp <stem>.scp`, CakePB-CP's
-     own OPB;
-  2. this browser checks `<stem>.pbp` against that OPB and elaborates it
-     into a kernel proof (`veripb --force-checked-deletion <stem>.cake.opb
-     <stem>.pbp --elaborate <stem>.core.pbp`, `pkg/veripb.wasm`), stopping
-     if the kernel proof grows past the service's proof limit;
-  3. the service checks the kernel proof with `cake_pb_cp <stem>.scp
-     <stem>.core.pbp`.
-
-  The certificate above the result shows CakePB-CP's verdict (`s VERIFIED
-  …`; for an optimisation problem, bounds on the objective as written), the
-  SHA-256 of the model and kernel proof it checked, the time and which
-  `cake_pb_cp` checked it. On a failure it shows the step and its messages.
-  `<stem>.cake.opb` (also when a later step fails) and `<stem>.core.pbp` are
-  added to the files panel. Stop ends a certification. Editing the model
-  greys the certificate and disables Certify until the next solve.
+  solve. If the REPL is busy, Output says so and nothing is run. There,
+  Certify checks the proof with CakePB-CP (below).
 
 Output and command line (Verify tab):
 - **Input:** one line per Enter. Up and Down step through command history.
@@ -437,6 +419,25 @@ Verify tab (enhanced mode):
   history and the transcript), only while the REPL is idle; tooltips are the
   commands' usage and summary from veripb-repl (`help::COMMANDS`,
   `debug::MODE_VOCABULARY`, sent by `vr_commands`).
+- **Certify** (after Debug; `modes/certification.js`): shown only when the
+  page's server has the CakePB-CP service (`api/cake/version` answers).
+  For a loaded formula `<stem>.opb`, it checks `<stem>.pbp` from the files
+  panel with CakePB-CP, against the model the Solver tab solved to write it
+  (else `<stem>.scp` from the files panel); it is disabled, saying which,
+  while either is missing. It opens the Extras tab, which shows the three
+  steps as they run:
+  1. the service encodes the model with `cake_pb_cp <stem>.scp`, CakePB-CP's
+     own OPB;
+  2. this browser checks `<stem>.pbp` against that OPB and elaborates it
+     into a kernel proof (`veripb --force-checked-deletion <stem>.cake.opb
+     <stem>.pbp --elaborate <stem>.core.pbp`, `pkg/veripb.wasm`), stopping
+     if the kernel proof grows past the service's proof limit;
+  3. the service checks the kernel proof with `cake_pb_cp <stem>.scp
+     <stem>.core.pbp`.
+
+  `<stem>.cake.opb` (also when a later step fails) and `<stem>.core.pbp` are
+  added to the files panel. Certify checks the files, not proof edits made
+  in the REPL.
 - **Statistics:** click a pane's title (or focus it and press Enter):
   - **Proof:** lines by rule as a donut (the five most frequent, the rest
     as "other"; hover a slice or legend row for its share), and every rule
@@ -507,6 +508,14 @@ Verify tab (enhanced mode):
     CONCLUDED`), the proof's checked and unchecked counts, a rejected
     line's reason, the intended conclusion (the sourced proof file's, or
     `:conclusion`'s; verified or not yet), and the veripb version.
+  - **Certification (CakePB-CP):** with the CakePB-CP service, Certify's
+    progress (with Stop) or certificate for the loaded formula's stem:
+    CakePB-CP's verdict (`s VERIFIED …`; for an optimisation problem,
+    bounds on the objective as written), the model and kernel proof it
+    checked with their SHA-256, the time, and which `cake_pb_cp` checked
+    it; on a failure, the step and its messages. Certificates are kept per
+    stem for the page's session; one whose model or proof has changed since
+    is greyed as stale. Without a certificate, what Certify needs.
   - **Objective:** `:objective`'s report: the objective, the best value
     found so far, and the best value with checked-deletion guarantees.
   - **Summary:** formula constraints and variables; database size, core
@@ -573,11 +582,11 @@ How it works:
   worker of their own so a solve does not hold them up: `cps --check
   --json` (`pkg/cps.wasm`) on the model, its JSON posted back; an answer for
   text since changed is dropped. It also asks once for `cps --constraints
-  --json`, for completion and signatures. Certify runs in
-  `certify-worker.js`: it posts the model to `api/cake/encode`, runs
-  `pkg/veripb.wasm` with `runCommand` (the kernel proof watched against the
-  service's proof limit), then posts the model and kernel proof to
-  `api/cake/check`.
+  --json`, for completion and signatures. Certify (Verify tab,
+  `modes/certification.js`) runs in `certify-worker.js`: it posts the
+  model to `api/cake/encode`, runs `pkg/veripb.wasm` with `runCommand` (the
+  kernel proof watched against the service's proof limit), then posts the
+  model and kernel proof to `api/cake/check`.
 - **Running veripb:** for each veripb invocation, `host.js` creates a fresh
   veripb instance on the same filesystem, with regular files as
   stdout/stderr. It copies those to `/.tmp/.veripb-stdout` and
@@ -628,8 +637,10 @@ tab (objective bounds, `:check` verdict), the Preserved tab, the pane filters,
 and the size limits on added files; then the Solver tab: an example solved,
 the result filter, Verify into the REPL and `:check`, the model kept across
 tabs, Verify going stale after an edit, and a broken model's error. With the
-CakePB-CP service it certifies an optimum and an unsatisfiable model and
-checks the certificate going stale; without it, that Certify is hidden.
+CakePB-CP service it runs Certify (Verify tab, after Debug) on an optimum
+and an unsatisfiable model, checks the Extras certificate going stale when
+the proof is rewritten, and Certify disabled for a formula without a
+model; without the service, Certify is hidden.
 
 ## CakePB-CP service
 
@@ -637,9 +648,10 @@ checks the certificate going stale; without it, that Certify is hidden.
 (`cake_pb_cp`), the formally verified checker from
 [CakePB](https://gitlab.com/MIAOresearch/software/cakepb), which has no
 WebAssembly build. It runs only `cake_pb_cp`. cps and VeriPB, which are
-not verified, run in the browser (Certify, above). The verdict rests on
-`cake_pb_cp` alone: it reads the model and the kernel proof itself, encodes
-the model itself, and checks the proof against that encoding.
+not verified, run in the browser (Certify in the Verify tab, above). The
+verdict rests on `cake_pb_cp` alone: it reads the model and the kernel
+proof itself, encodes the model itself, and checks the proof against that
+encoding.
 
 Endpoints (`cake-service/src/lib.rs`):
 

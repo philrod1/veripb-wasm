@@ -178,7 +178,7 @@ check("enhanced: a plain click on a formula ref jumps", (await page.inputValue("
   && await until(async () => !!(await page.$('.pane-database .row.jumped[data-id="2"]'))));
 
 // Command buttons run their command as if typed.
-check("buttons: enabled with a formula at pbp>", await page.$$eval(".cmd-bar .cmd", (b) => b.every((x) => !x.disabled)));
+check("buttons: enabled with a formula at pbp>", await page.$$eval(".cmd-bar .cmd[data-command]", (b) => b.every((x) => !x.disabled)));
 check("buttons: tooltips from the REPL's command list", (await page.getAttribute('.cmd[data-command="check"]', "title"))?.startsWith(":check"));
 await page.click('.cmd[data-command="check"]');
 await ready();
@@ -187,7 +187,8 @@ check("buttons: and it goes into history", (await page.press(".plain-in", "Arrow
 await page.fill(".plain-in", "");
 
 // Debug: the bar swaps to Step, Back, Continue and Done.
-const shownButtons = () => page.$$eval(".cmd-bar .cmd", (b) => b.filter((x) => !x.hidden).map((x) => x.textContent).join(","));
+// The REPL command buttons shown (Certify, after them, is checked below).
+const shownButtons = () => page.$$eval(".cmd-bar .cmd[data-command]", (b) => b.filter((x) => !x.hidden).map((x) => x.textContent).join(","));
 check("buttons: the pbp> set", (await shownButtons()) === "Verify,Check,Undo,Debug", await shownButtons());
 const ticks = () => page.$$eval(".pane-proof .row:not(.preamble) .status", (s) => s.map((x) => x.textContent).join(""));
 await page.click('.cmd[data-command="debug"]');
@@ -690,37 +691,49 @@ await command(":verify");
 await command(":check");
 check("solver: the optimum's proof checks", await until(async () => (await page.textContent(".plain-out")).includes("s VERIFIED BOUNDS 2 <= obj <= 2")));
 
-// Certify: the CakePB-CP chain, when the server has the CakePB-CP service.
+// Certify (Verify tab, after Debug): the CakePB-CP chain for the loaded
+// formula's model and proof, when the server has the CakePB-CP service; its
+// progress and certificate are in the Extras tab.
 const service = await page.evaluate(() => fetch("api/cake/version").then((r) => r.ok).catch(() => false));
-await tab("Solver").click();
-const certifyButton = ".solver-actions button:has-text('Certify')";
+const certifyButton = ".cmd-bar .cmd:has-text('Certify')";
+const certification = ".tab-extras .extra-certification";
+check("certify: not in the Solver tab", (await page.$$(".solver-actions button:has-text('Certify')")).length === 0);
 if (!service) {
-  check("certify: hidden without the CakePB-CP service", !(await page.isVisible(certifyButton)));
+  check("certify: hidden without the CakePB-CP service", await page.isHidden(certifyButton));
 } else {
-  check("certify: shown with the CakePB-CP service", await until(() => page.isVisible(certifyButton)));
+  const shown = () => page.$$eval(".cmd-bar .cmd", (b) => b.filter((x) => !x.hidden).map((x) => x.textContent).join(","));
+  check("certify: after Debug", await until(async () => (await shown()) === "Verify,Check,Undo,Debug,Certify"), await shown());
+  check("certify: enabled for the solved model", await until(() => page.isEnabled(certifyButton)));
   await page.click(certifyButton);
-  const verdict = () => page.textContent(".solver-certificate:not([hidden]) .cert-verdict", { timeout: 1000 }).catch(() => "");
+  check("certify: opens the Extras tab", await page.isVisible(certification));
+  const verdict = () => page.textContent(`${certification} .cert-verdict`, { timeout: 1000 }).catch(() => "");
   check("certify: CakePB-CP verifies the optimum", await until(async () => (await verdict()) === "s VERIFIED BOUNDS 2 <= OBJ <= 2", 30000),
     await verdict());
-  const certificate = await page.textContent(".solver-certificate");
-  check("certify: the certificate says what was checked", certificate.includes("nqueens_8.core.pbp") && certificate.includes("sha256")
-    && certificate.includes("CakeML"), certificate);
+  const certificate = await page.textContent(certification);
+  check("certify: the certificate says what was checked", ["as solved in the Solver tab", "nqueens_8.core.pbp", "sha256", "CakeML"]
+    .every((text) => certificate.includes(text)), certificate);
   check("certify: the encoding and kernel proof added to the files", await until(async () => {
     const names = await fileNames();
     return names.includes("nqueens_8.cake.opb") && names.includes("nqueens_8.core.pbp");
   }));
-  await page.focus(".solver-editor");
-  await page.keyboard.press("End");
-  await page.keyboard.type(" ");
-  check("certify: an edit makes the certificate stale", await page.$eval(".solver-certificate", (e) => e.classList.contains("stale"))
-    && await page.isDisabled(certifyButton));
+  // Solving another model as nqueens_8 rewrites the proof: the certificate is stale.
+  await tab("Solver").click();
   await page.fill(".solver-editor", "( (version 1)\n  (variables (x 0 1))\n  (constraints (c not_equals x x))\n  (prob_type enumerate) )\n");
   await page.click(".solver-actions button:has-text('Solve')");
   check("certify: an unsatisfiable model", await until(async () => (await resultTitle()).startsWith("Result: 0 solutions")
     || (await resultTitle()).startsWith("Result: UNSATISFIABLE")), await resultTitle());
-  check("certify: a new solve clears the certificate", await page.isHidden(".solver-certificate"));
+  await page.click(".solver-actions button:has-text('Verify')");
+  await ready();
+  check("certify: a new proof makes the certificate stale", await until(async () => !!(await page.$(`${certification} .certificate.stale`))));
   await page.click(certifyButton);
   check("certify: CakePB-CP verifies it", await until(async () => (await verdict()) === "s VERIFIED UNSATISFIABLE", 30000), await verdict());
+  check("certify: the new certificate is current", !(await page.$(`${certification} .certificate.stale`)));
+  // A formula without a model: Certify says what it needs.
+  await command(":load clique.opb");
+  check("certify: disabled without the model", await until(() => page.isDisabled(certifyButton))
+    && (await page.getAttribute(certifyButton, "title")).includes("clique.scp"), await page.getAttribute(certifyButton, "title"));
+  check("certify: Extras says why", await until(async () => (await page.textContent(certification)).includes("Not certified. Certify needs clique.scp (the model) and clique.pbp (the proof)")),
+    await page.textContent(certification));
 }
 
 check("no page errors", errors.length === 0, errors.join(" | "));

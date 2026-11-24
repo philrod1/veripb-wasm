@@ -1,20 +1,19 @@
 // Solver tab: edit a constraint model (`.scp`), solve it with cp-solver's
 // CLI (`cps`, in solver-worker.js), and hand the OPB and proof it writes to
-// the Verify tab, or certify them with CakePB-CP (certify-worker.js and the
-// CakePB-CP service, if the page's server has it).
+// the Verify tab (where Certify checks them with CakePB-CP).
 //
 // mount(root, host) -> instance
 //   host: { setStatus(text), files() -> [{name, size}], getFile(name) -> Promise<Uint8Array|null>,
 //           putFile(name, bytes), download(name, bytes), verify(stem) }
 //     files: the files panel's; verify(stem): load stem.opb and stem.pbp in the REPL.
-//   instance: { open(name), filesChanged(), note(text), focus(), dirty() -> bool }
+//   instance: { open(name), filesChanged(), note(text), focus(), dirty() -> bool,
+//               solvedModel(stem) -> Uint8Array|null }
 //     open(name): edit model `name` from the files panel; filesChanged():
-//     the files panel's list has changed.
+//     the files panel's list has changed; solvedModel(stem): the model text
+//     the last solve wrote <stem>.opb and <stem>.pbp for, if it was <stem>.
 //
 // The model is solved under its file name: `cps /<stem>.scp --proof /<stem>`
 // writes <stem>.opb and <stem>.pbp, which are added to the files panel.
-// Certify adds <stem>.cake.opb (CakePB-CP's encoding of the model) and
-// <stem>.core.pbp (the kernel proof).
 
 import { createLineList } from "./linelist.js";
 import { createScpEditor } from "./scp-editor.js";
@@ -89,11 +88,9 @@ export function mount(root, host) {
   const resultTitle = el("span", { className: "pane-title-text", textContent: "Result" });
   const filter = el("input", { type: "search", className: "pane-filter", placeholder: "filter" });
   const errors = el("pre", { className: "solver-errors", hidden: true });
-  const certificate = el("div", { className: "solver-certificate", hidden: true });
-  certificate.setAttribute("aria-live", "polite");
   const output = el("div", { className: "solver-output" });
   const resultPane = el("section", { className: "pane pane-result" },
-    el("header", { className: "pane-head" }, resultTitle, filter), certificate, errors, output);
+    el("header", { className: "pane-head" }, resultTitle, filter), errors, output);
 
   const split = el("div");
   const main = el("div", { className: "solver-main" }, editorPane, split, resultPane);
@@ -105,13 +102,10 @@ export function mount(root, host) {
   stopButton.hidden = true;
   const verifyButton = button("Verify ▸", "Load the OPB and proof the solver wrote into the REPL (Verify tab)");
   verifyButton.classList.add("primary");
-  // Shown when the CakePB-CP service answers (api/cake/version).
-  const certifyButton = button("Certify", "Check the proof with CakePB-CP, the verified checker");
-  certifyButton.hidden = true;
   const message = el("span", { className: "solver-message" });
   message.setAttribute("aria-live", "polite");
   const actions = el("div", { className: "solver-actions" },
-    solveButton, stopButton, verifyButton, certifyButton, message);
+    solveButton, stopButton, verifyButton, message);
 
   root.append(bar, main, actions);
 
@@ -138,25 +132,16 @@ export function mount(root, host) {
   let saved = "";      // the text as last opened or saved
   let named = false;   // saved to the files panel under `name` at least once
   let solved = null;   // {text, stem} of the last solve that wrote both files
-  let certified = null; // the text the certificate shown is for
   const dirty = () => editor.value !== saved;
 
   function renderState() {
     nameText.textContent = `${name}${dirty() ? " •" : ""}`;
     nameText.title = dirty() ? `${name}, edited since it was opened or saved` : name;
     const current = !!solved && solved.text === editor.value;
-    verifyButton.disabled = running || certifying || !current;
+    verifyButton.disabled = running || !current;
     verifyButton.title = !solved ? "Solve the model first: Verify loads the OPB and proof it writes"
       : !current ? "The model has changed since it was solved: solve it again first"
       : `Load ${solved.stem}.opb and ${solved.stem}.pbp into the REPL (Verify tab)`;
-    certifyButton.disabled = running || certifying || !current;
-    certifyButton.title = !solved ? "Solve the model first: Certify checks the proof it writes with CakePB-CP"
-      : !current ? "The model has changed since it was solved: solve it again first"
-      : `Check ${solved.stem}.pbp with CakePB-CP: CakePB-CP encodes the model, VeriPB (here) elaborates the proof, `
-        + "CakePB-CP (on the server) checks the result";
-    const stale = certified !== null && certified !== editor.value;
-    certificate.classList.toggle("stale", stale);
-    certificate.title = stale ? "The model has changed since it was certified" : "";
   }
   function setModel(newName, text, { isNamed = true } = {}) {
     name = newName;
@@ -259,7 +244,6 @@ export function mount(root, host) {
   // ---- Solving ----
   let worker = null;
   let running = false;
-  let certifying = false;
   let started = 0;
   let timer = null;
   // cps's stdout; the list is made on the first solve.
@@ -306,7 +290,7 @@ export function mount(root, host) {
   }
 
   function solve() {
-    if (running || certifying) return;
+    if (running) return;
     const text = editor.value;
     const stem = stemOf(name);
     lines.length = 0;
@@ -317,8 +301,6 @@ export function mount(root, host) {
     list.setFilter(filter.value);
     errors.textContent = "";
     errors.hidden = true;
-    certificate.hidden = true;
-    certified = null;
     solved = null;
     running = true;
     started = performance.now();
@@ -374,10 +356,6 @@ export function mount(root, host) {
   }
 
   stopButton.addEventListener("click", () => {
-    if (certifying) {
-      stopCertifying();
-      return;
-    }
     if (!running) return;
     worker?.terminate();
     worker = null;
@@ -390,104 +368,6 @@ export function mount(root, host) {
     if (solved && solved.text === editor.value) host.verify(solved.stem);
   });
   filter.addEventListener("input", () => list?.setFilter(filter.value));
-
-  // ---- Certifying (certify-worker.js, the CakePB-CP service) ----
-  let cake = null;      // the service's /version: {version, limits}
-  let certifyWorker = null;
-  fetch("api/cake/version").then((r) => (r.ok ? r.json() : null)).then((info) => {
-    if (!info?.limits) return;
-    cake = info;
-    certifyButton.hidden = false;
-    renderState();
-  }).catch(() => {});
-
-  const STEPS = {
-    encode: "CakePB-CP encodes the model (server)…",
-    elaborate: "VeriPB elaborates the proof (this browser)…",
-    check: "CakePB-CP checks the kernel proof (server)…",
-  };
-  const short = (hash) => hash.slice(0, 12);
-  /** cake_pb_cp's provenance, from the service's version lines. */
-  function provenance() {
-    const commit = (name) => cake.version.find((l) => l.startsWith(`${name}:`))?.split(/\s+/)[1]?.slice(0, 7);
-    const built = [["CakeML", commit("CakeML")], ["HOL4", commit("HOL4")]].filter(([, c]) => c).map((p) => p.join(" "));
-    return `cake_pb_cp${built.length ? `, built with ${built.join(" and ")}` : ""}`;
-  }
-  function showCertificate(state, headline, details = [], lines = []) {
-    certificate.className = `solver-certificate ${state}`;
-    certificate.replaceChildren(
-      el("div", { className: "cert-head" },
-        el("span", { className: "cert-label", textContent: "CakePB-CP" }),
-        el("span", { className: "cert-verdict", textContent: headline })),
-      ...details.map((text) => el("div", { className: "cert-detail", textContent: text })),
-      ...(lines.length ? [el("pre", { className: "cert-output", textContent: lines.join("\n") })] : []));
-    certificate.hidden = false;
-  }
-  function endCertifying() {
-    certifying = false;
-    solveButton.disabled = false;
-    stopButton.hidden = true;
-    renderState();
-  }
-  function stopCertifying() {
-    certifyWorker?.terminate();
-    certifyWorker = null;
-    showCertificate("failed", "Stopped.");
-    note("Certification stopped.");
-    endCertifying();
-  }
-
-  async function certify() {
-    if (!cake || running || certifying || !solved || solved.text !== editor.value) return;
-    const { text, stem } = solved;
-    const pbp = await host.getFile(`${stem}.pbp`);
-    if (!pbp) {
-      note(`${stem}.pbp is no longer in the files panel: solve the model again.`);
-      return;
-    }
-    certifying = true;
-    certified = text;
-    solveButton.disabled = true;
-    stopButton.hidden = false;
-    renderState();
-    showCertificate("running", STEPS.encode);
-    note(`Certifying ${stem}.pbp with CakePB-CP…`);
-    certifyWorker ??= new Worker(new URL("../certify-worker.js", import.meta.url), { type: "module" });
-    certifyWorker.onerror = (event) => {
-      certifyWorker = null;
-      showCertificate("failed", `Not certified: ${event.message ?? "the worker could not start"}`);
-      endCertifying();
-    };
-    certifyWorker.onmessage = ({ data: msg }) => {
-      if (msg.type === "step") {
-        showCertificate("running", STEPS[msg.step]);
-      } else if (msg.type === "failed") {
-        const step = { encode: "encoding", elaborate: "elaboration", check: "checking" }[msg.step];
-        showCertificate("failed", `Not certified: ${step ? `${step}: ` : ""}${msg.text}`, [], msg.output);
-        if (msg.opb) host.putFile(`${stem}.cake.opb`, msg.opb);
-        note(msg.opb ? `Not certified. Wrote CakePB-CP's encoding, ${stem}.cake.opb, to the files panel.` : "Not certified.");
-        endCertifying();
-      } else if (msg.type === "done") {
-        const { opb, core, result } = msg;
-        host.putFile(`${stem}.cake.opb`, opb);
-        host.putFile(`${stem}.core.pbp`, core);
-        const details = [
-          `${stem}.scp sha256 ${short(result.model_sha256)}… · ${stem}.core.pbp (${bytes(core.byteLength)}) sha256 ${short(result.proof_sha256)}…`,
-          `Checked in ${result.seconds < 1 ? `${Math.max(1, Math.round(result.seconds * 1000))} ms` : seconds(result.seconds * 1000)} by ${provenance()}.`,
-        ];
-        if (result.verified) {
-          showCertificate("verified", result.verdict, details);
-          note(`Certified. Wrote ${stem}.cake.opb and ${stem}.core.pbp to the files panel.`);
-        } else {
-          showCertificate("failed", "Not certified: CakePB-CP rejected the kernel proof", details, result.output);
-          note(`Not certified. Wrote ${stem}.cake.opb and ${stem}.core.pbp to the files panel.`);
-        }
-        endCertifying();
-      }
-    };
-    certifyWorker.postMessage({ type: "certify", stem, model: text, pbp, limit: cake.limits.proof });
-  }
-  certifyButton.addEventListener("click", certify);
 
   function note(text) {
     message.textContent = text;
@@ -502,5 +382,6 @@ export function mount(root, host) {
     note,
     focus: () => editor.focus(),
     dirty,
+    solvedModel: (stem) => (solved?.stem === stem ? new TextEncoder().encode(solved.text) : null),
   };
 }

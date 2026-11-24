@@ -10,8 +10,8 @@
 // Only steps 1 and 3 need the service; cake_pb_cp is the verified checker.
 // Stopping is terminating the worker.
 //
-// Page -> worker: {type: "certify", stem, model, pbp, limit}  model: the
-//   .scp text; pbp: the proof's bytes; limit: the largest kernel proof the
+// Page -> worker: {type: "certify", stem, model, pbp, limit}  model, pbp: the
+//   .scp's and the proof's bytes; limit: the largest kernel proof the
 //   service takes, in bytes.
 // Worker -> page: {type: "step", step}  "encode" | "elaborate" | "check", as each starts
 //                 | {type: "done", opb, core, result}  opb, core: the
