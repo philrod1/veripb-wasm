@@ -214,7 +214,12 @@ fn past_cpu_limit(status: &ExitStatus) -> bool {
         || status.code().is_some_and(|c| killed.iter().any(|s| c == 128 + s))
 }
 
-fn limit(resource: libc::__rlimit_resource_t, soft: u64, hard: u64) -> io::Result<()> {
+#[cfg(target_os = "linux")]
+type Resource = libc::__rlimit_resource_t;
+#[cfg(not(target_os = "linux"))]
+type Resource = libc::c_int;
+
+fn limit(resource: Resource, soft: u64, hard: u64) -> io::Result<()> {
     let rlimit = libc::rlimit { rlim_cur: soft, rlim_max: hard };
     // SAFETY: setrlimit reads the struct passed by pointer.
     if unsafe { libc::setrlimit(resource, &rlimit) } == 0 {

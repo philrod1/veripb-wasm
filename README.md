@@ -35,6 +35,7 @@ kept as patch series and applied into `work/`.
 | `cake-service/` | the CakePB-CP service: an HTTP service (Rust) that runs `cake_pb_cp` in a sandbox, behind `/api/cake/`; its systemd unit, nginx configuration and AppArmor profile |
 | `scripts/build-cake.sh` | builds `cake_pb_cp` and `cake-service` into `work/cake/bin/` |
 | `scripts/deploy-cake.sh` | installs the CakePB-CP service on a web server (systemd, nginx) |
+| `scripts/run-local.sh` | builds everything and serves the page with the CakePB-CP service, for local testing |
 
 Trees in `work/`:
 
@@ -701,10 +702,20 @@ its `lib/` (`scripts/update-upstream.sh cp-solver`), set `cakeml_commit` in
 `scripts/build-cake.sh` to the CakeML commit it was built with (its
 `CakeML:` version line; the build checks this) and deploy again.
 
-Locally, without nginx or the sandbox:
+Locally (Linux or macOS), without nginx:
 
 ```
-scripts/build-cake.sh
+scripts/run-local.sh [--release] [--no-build] [port] [address]   # default: 8000 127.0.0.1
+```
+
+This initialises missing submodules, prepares unprepared `work/` trees,
+runs `build-web.sh` (cp-solver's dev branch; `--release`: main) and
+`build-cake.sh`, then serves the page and `/api/cake/` at
+`http://127.0.0.1:8000/` until Ctrl-C. `--no-build` only serves.
+`cake_pb_cp` runs in bubblewrap where that works (Linux), otherwise
+unsandboxed. The server alone:
+
+```
 work/cake/bin/cake-service --cake work/cake/bin/cake_pb_cp --no-sandbox --web web --listen 127.0.0.1:8000
 ```
 

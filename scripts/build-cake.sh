@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Builds the CakePB-CP service's two programs into work/cake/bin/:
-#   cake_pb_cp    CakePB-CP, statically linked, from its generated assembly
-#                 in cp-solver's lib/ (upstream/cp-solver/lib/: cake_pb_cp.S
-#                 on x86_64, cake_pb_cp_arm8.S on aarch64) and CakeML's
-#                 basis_ffi.c at the commit below, which must be the CakeML
-#                 commit the assembly was built with. Only basis_ffi.c is
-#                 fetched, into work/cakeml.
+#   cake_pb_cp    CakePB-CP, from its generated assembly in cp-solver's lib/
+#                 (upstream/cp-solver/lib/: cake_pb_cp.S on x86_64,
+#                 cake_pb_cp_arm8.S on arm64) and CakeML's basis_ffi.c at the
+#                 commit below, which must be the CakeML commit the assembly
+#                 was built with; statically linked on Linux. Only
+#                 basis_ffi.c is fetched, into work/cakeml.
 #   cake-service  the HTTP service (cake-service/).
 #
 # Usage: scripts/build-cake.sh
-#   Needs git, a C compiler with static glibc (libc6-dev) and cargo.
+#   Needs git, a C compiler (on Linux, with static glibc: libc6-dev) and
+#   cargo.
 set -euo pipefail
 
 cakeml_url=https://github.com/CakeML/cakeml.git
@@ -33,8 +34,10 @@ if [ "$(git -C "$src" rev-parse -q --verify HEAD 2> /dev/null)" != "$cakeml_comm
     git -C "$src" checkout -q --force --detach FETCH_HEAD
 fi
 
+static=-static
+[ "$(uname -s)" = Darwin ] && static=""   # macOS has no static libc
 mkdir -p "$bin"
-"${CC:-cc}" -static -O2 -o "$bin/cake_pb_cp" "$src/basis/basis_ffi.c" "$root/$asm" -lm
+"${CC:-cc}" $static -O2 -o "$bin/cake_pb_cp" "$src/basis/basis_ffi.c" "$root/$asm" -lm
 built="$(CML_HEAP_SIZE=16 CML_STACK_SIZE=16 "$bin/cake_pb_cp" 2>&1 | sed -n 's/^CakeML: *//p' || true)"
 if [ "$built" != "$cakeml_commit" ]; then
     rm -f "$bin/cake_pb_cp"
