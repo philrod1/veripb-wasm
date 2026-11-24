@@ -19,7 +19,7 @@ kept as patch series and applied into `work/`.
 | `upstream/veripb` | submodule: `https://gitlab.com/MIAOresearch/software/VeriPB.git`, branch `main` |
 | `upstream/veripb-repl` | submodule: `https://github.com/philrod1/veripb-repl.git`, branch `dev` |
 | `upstream/crossterm` | submodule: `https://github.com/crossterm-rs/crossterm.git`, tag `0.29` (the crates.io 0.29.0 release) |
-| `upstream/cp-solver` | submodule: `https://github.com/philrod1/cp-solver.git`, branch `main`: the cp-solver of release builds, built as it is, with no patches and no `work/` tree (test builds use `dev`: `work/cp-solver-dev`) |
+| `upstream/cp-solver` | submodule: `https://github.com/philrod1/cp-solver.git`, branch `main`: the cp-solver of release builds, built as it is, with no patches and no `work/` tree (test builds use `dev`: `work/cp-solver-dev`); its `lib/` holds CakePB-CP's generated assembly, from which `build-cake.sh` builds `cake_pb_cp` |
 | `patches/<name>/` | local changes, one `git format-patch` file per change, applied in name order |
 | `scripts/prepare.sh` | creates the trees in `work/` (table below) |
 | `scripts/refresh-patches.sh` | regenerates a patch series from the commits in a `work/` tree |
@@ -45,7 +45,7 @@ Trees in `work/`:
 | `veripb-repl-tui` | `upstream/veripb-repl` | `patches/veripb-repl/`, TUI kept | `web-repl` |
 | `crossterm` | `upstream/crossterm` | `patches/crossterm/` | `web-repl` (`[patch.crates-io]`; veripb-repl-tui depends on it) |
 | `cp-solver-dev` | cp-solver's `dev` branch, its newest commit (fetched by `build-web.sh`, not `prepare.sh`) | none | test builds of `pkg/cps.wasm` |
-| `cakepb` | CakePB (`https://gitlab.com/MIAOresearch/software/cakepb.git`) at the commit in `build-cake.sh`: only `basis_ffi.c` and the `cp/` assembly for this machine (fetched by `build-cake.sh`) | none | `work/cake/bin/cake_pb_cp` |
+| `cakeml` | CakeML (`https://github.com/CakeML/cakeml.git`) at the commit in `build-cake.sh`, the one cp-solver's `lib/` assembly was built with: only `basis/basis_ffi.c` (fetched by `build-cake.sh`) | none | `work/cake/bin/cake_pb_cp` |
 
 ## Local changes
 
@@ -644,7 +644,7 @@ Endpoints (`cake-service/src/lib.rs`):
 
 | Request | Response |
 |---|---|
-| `GET /api/cake/version` | `{cakepb, version, limits}`: the CakePB commit, `cake_pb_cp`'s version lines (CakeML and HOL4 commits), and the size and time limits |
+| `GET /api/cake/version` | `{version, limits}`: `cake_pb_cp`'s version lines (build date, CakeML and HOL4 commits), and the size and time limits |
 | `POST /api/cake/encode`, body: the model | 200: `cake_pb_cp model.scp`'s OPB, as text. 422 `{error}`: `cake_pb_cp` could not encode it (its message, e.g. `unsupported constraint: frob`) |
 | `POST /api/cake/check`, multipart: `model`, `proof` (a kernel proof) | 200 `{verified, verdict, output, model_sha256, proof_sha256, seconds}` from `cake_pb_cp model.scp proof.pbp`; `verified` when it printed `s VERIFIED …` (`verdict`) |
 
@@ -661,7 +661,8 @@ Isolation and limits:
   clean environment, and nothing mounted but itself and that directory,
   read-only. Resource limits: CPU time (`--time-limit`, 60 s; wall clock
   twice that), address space (CakeML heap + stack + 256 MiB; `--heap` 1024
-  MiB, `--stack` 256 MiB), no core dumps, 1 MiB files, 64 descriptors.
+  MiB, `--stack` 256 MiB, passed as `CML_HEAP_SIZE` and
+  `CML_STACK_SIZE`), no core dumps, 1 MiB files, 64 descriptors.
   Output past its limit (`--opb-limit` 64 MiB for an encoding, 1 MiB for a
   check) ends the run.
 - **Requests:** `--jobs` (2) runs at a time and `--queue` (8) waiting;
@@ -694,8 +695,11 @@ nginx`. The page shows Certify once `/api/cake/version` answers.
 restricts unprivileged user namespaces (Ubuntu 23.10 and later),
 `deploy-cake.sh` installs `cake-service/apparmor/cake-service-bwrap`. That
 profile lets only the service's own copy of bubblewrap
-(`/opt/cake-service/bin/bwrap`) create them. To move to another CakePB
-commit, change `cakepb_commit` in `scripts/build-cake.sh` and deploy again.
+(`/opt/cake-service/bin/bwrap`) create them. To move to another
+`cake_pb_cp`, move the cp-solver pin to a commit with newer assembly in
+its `lib/` (`scripts/update-upstream.sh cp-solver`), set `cakeml_commit` in
+`scripts/build-cake.sh` to the CakeML commit it was built with (its
+`CakeML:` version line; the build checks this) and deploy again.
 
 Locally, without nginx or the sandbox:
 

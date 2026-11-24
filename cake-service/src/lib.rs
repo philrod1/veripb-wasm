@@ -1,9 +1,9 @@
 //! The CakePB-CP service: HTTP endpoints under `/api/cake/` that run
 //! cake_pb_cp (see `cake.rs`) on what is posted.
 //!
-//! - `GET  /api/cake/version`: `{cakepb, version, limits}`. `version` is
-//!   cake_pb_cp's "Version details" lines; `cakepb` the CakePB commit it was
-//!   built from, if known; `limits` the request limits.
+//! - `GET  /api/cake/version`: `{version, limits}`. `version` is
+//!   cake_pb_cp's "Version details" lines (its build date and CakeML and
+//!   HOL4 commits); `limits` the request limits.
 //! - `POST /api/cake/encode`, body: a model (`.scp`). 200: CakePB-CP's OPB
 //!   for it (`cake_pb_cp model.scp`), as text. 422 `{error}`: cake_pb_cp
 //!   could not encode it.
@@ -58,8 +58,6 @@ pub struct Service {
     pub limits: RequestLimits,
     /// cake_pb_cp's "Version details" lines.
     pub version: Vec<String>,
-    /// The CakePB commit cake_pb_cp was built from, if known.
-    pub cakepb: Option<String>,
 }
 
 pub fn router(service: Arc<Service>) -> Router {
@@ -94,7 +92,6 @@ pub async fn read_version(cake: &Cake) -> Result<Vec<String>, String> {
 
 async fn version(State(service): State<Arc<Service>>) -> Json<serde_json::Value> {
     Json(json!({
-        "cakepb": service.cakepb,
         "version": service.version,
         "limits": service.limits,
     }))

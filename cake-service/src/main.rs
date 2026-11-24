@@ -125,7 +125,6 @@ async fn main() -> ExitCode {
             seconds: options.limits.seconds,
         },
         version,
-        cakepb: option_env!("CAKEPB_COMMIT").map(String::from),
     });
     let mut app = router(service);
     if let Some(web) = &options.web {

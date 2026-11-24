@@ -36,7 +36,8 @@ pub struct Limits {
     pub queue: usize,
     /// CPU seconds per run; the wall-clock limit is twice this.
     pub seconds: u64,
-    /// CakeML heap and stack, MiB (`--CML_HEAP_SIZE`, `--CML_STACK_SIZE`).
+    /// CakeML heap and stack, MiB (`CML_HEAP_SIZE`, `CML_STACK_SIZE` in its
+    /// environment).
     pub heap_mib: u64,
     pub stack_mib: u64,
 }
@@ -124,12 +125,13 @@ impl Cake {
             std::fs::write(dir.path().join(name), contents)
                 .map_err(|e| Failure::Internal(format!("job file: {e}")))?;
         }
-        let heap = format!("--CML_HEAP_SIZE={}", self.limits.heap_mib);
-        let stack = format!("--CML_STACK_SIZE={}", self.limits.stack_mib);
+        let heap = self.limits.heap_mib.to_string();
+        let stack = self.limits.stack_mib.to_string();
         let mut command = match &self.sandbox {
             Sandbox::Bwrap(bwrap) => {
                 let mut c = Command::new(bwrap);
                 c.args(["--unshare-all", "--die-with-parent", "--new-session", "--clearenv"])
+                    .args(["--setenv", "CML_HEAP_SIZE", &heap, "--setenv", "CML_STACK_SIZE", &stack])
                     .args(["--cap-drop", "ALL", "--proc", "/proc", "--dev", "/dev"])
                     .arg("--ro-bind")
                     .arg(&self.binary)
@@ -142,13 +144,14 @@ impl Cake {
             }
             Sandbox::None => {
                 let mut c = Command::new(&self.binary);
-                c.current_dir(dir.path()).env_clear();
+                c.current_dir(dir.path())
+                    .env_clear()
+                    .env("CML_HEAP_SIZE", &heap)
+                    .env("CML_STACK_SIZE", &stack);
                 c
             }
         };
         command
-            .arg(&heap)
-            .arg(&stack)
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

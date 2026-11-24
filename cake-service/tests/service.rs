@@ -17,11 +17,15 @@ use http_body_util::BodyExt;
 use serde_json::Value;
 use tower::ServiceExt;
 
-/// Stands in for cake_pb_cp: `--CML_HEAP_SIZE=.. --CML_STACK_SIZE=..` then
-/// a model and maybe a proof. What it does depends on the model's text.
+/// Stands in for cake_pb_cp: a model and maybe a proof, with the CakeML
+/// heap and stack sizes in its environment. What it does depends on the
+/// model's text.
 const FAKE: &str = r#"#!/bin/sh
 PATH=/usr/bin:/bin
-shift 2
+if [ "$CML_HEAP_SIZE" != 512 ] || [ "$CML_STACK_SIZE" != 128 ]; then
+    echo "CakeML: cannot allocate the heap and stack" >&2
+    exit 1
+fi
 if [ $# -eq 0 ]; then
     printf 'CakePB\n\nVersion details:\nfake 1.0\n\n\nUsage: cake_pb_cp <CP file> <optional: PB proof file>\n' >&2
     exit 0
@@ -71,7 +75,6 @@ async fn service(binary: PathBuf, jobs: usize, queue: usize, seconds: u64) -> Ro
         cake,
         limits: RequestLimits { model: 1024, proof: 4096, opb: 64 * 1024, seconds },
         version,
-        cakepb: None,
     }))
 }
 
@@ -245,7 +248,6 @@ async fn real_cake_pb_cp() {
         cake,
         limits: RequestLimits { model: 1 << 20, proof: 1 << 20, opb: 1 << 20, seconds: 10 },
         version,
-        cakepb: None,
     }));
     let (status, opb) = send(&app, Request::post("/api/cake/encode").body(Body::from(model.clone())).unwrap()).await;
     assert_eq!(status, StatusCode::OK);

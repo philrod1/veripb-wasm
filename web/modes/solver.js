@@ -392,7 +392,7 @@ export function mount(root, host) {
   filter.addEventListener("input", () => list?.setFilter(filter.value));
 
   // ---- Certifying (certify-worker.js, the CakePB-CP service) ----
-  let cake = null;      // the service's /version: {cakepb, version, limits}
+  let cake = null;      // the service's /version: {version, limits}
   let certifyWorker = null;
   fetch("api/cake/version").then((r) => (r.ok ? r.json() : null)).then((info) => {
     if (!info?.limits) return;
@@ -411,7 +411,7 @@ export function mount(root, host) {
   function provenance() {
     const commit = (name) => cake.version.find((l) => l.startsWith(`${name}:`))?.split(/\s+/)[1]?.slice(0, 7);
     const built = [["CakeML", commit("CakeML")], ["HOL4", commit("HOL4")]].filter(([, c]) => c).map((p) => p.join(" "));
-    return `cake_pb_cp${cake.cakepb ? ` from CakePB ${cake.cakepb.slice(0, 7)}` : ""}${built.length ? `, built with ${built.join(" and ")}` : ""}`;
+    return `cake_pb_cp${built.length ? `, built with ${built.join(" and ")}` : ""}`;
   }
   function showCertificate(state, headline, details = [], lines = []) {
     certificate.className = `solver-certificate ${state}`;
