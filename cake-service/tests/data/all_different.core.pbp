@@ -1,0 +1,128 @@
+pseudo-Boolean proof version 3.0
+f 12;
+red 1 i[x][b0] 2 i[x][b1] 1 ~i[x][ge1] >= 1 : i[x][ge1] -> 0 : subproof
+qed;
+red 1 ~i[x][b0] 2 ~i[x][b1] 3 i[x][ge1] >= 3 : i[x][ge1] -> 1 : subproof
+qed;
+pol 16 1 + s;
+red 1 i[x][b0] 2 i[x][b1] 2 ~i[x][ge2] >= 2 : i[x][ge2] -> 0 : subproof
+qed;
+red 1 ~i[x][b0] 2 ~i[x][b1] 2 i[x][ge2] >= 2 : i[x][ge2] -> 1 : subproof
+qed;
+pol 19 16 + s;
+red 1 i[x][ge1] 1 ~i[x][ge2] 2 ~i[x][eq1] >= 2 : i[x][eq1] -> 0 : subproof
+qed;
+red 1 ~i[x][ge1] 1 i[x][ge2] 1 i[x][eq1] >= 1 : i[x][eq1] -> 1 : subproof
+qed;
+red 1 i[y][b0] 2 i[y][b1] 1 ~i[y][ge1] >= 1 : i[y][ge1] -> 0 : subproof
+qed;
+red 1 ~i[y][b0] 2 ~i[y][b1] 3 i[y][ge1] >= 3 : i[y][ge1] -> 1 : subproof
+qed;
+pol 30 3 + s;
+red 1 i[y][b0] 2 i[y][b1] 2 ~i[y][ge2] >= 2 : i[y][ge2] -> 0 : subproof
+qed;
+red 1 ~i[y][b0] 2 ~i[y][b1] 2 i[y][ge2] >= 2 : i[y][ge2] -> 1 : subproof
+qed;
+pol 33 30 + s;
+red 1 i[y][ge1] 1 ~i[y][ge2] 2 ~i[y][eq1] >= 2 : i[y][eq1] -> 0 : subproof
+qed;
+red 1 ~i[y][ge1] 1 i[y][ge2] 1 i[y][eq1] >= 1 : i[y][eq1] -> 1 : subproof
+qed;
+rup 1 ~i[x][eq1] 1 ~i[y][eq1] >= 1 : 31 17 ~ 24 38 21 35 14 28 7 8;
+red 1 i[z][b0] 2 i[z][b1] 1 ~i[z][ge1] >= 1 : i[z][ge1] -> 0 : subproof
+qed;
+red 1 ~i[z][b0] 2 ~i[z][b1] 3 i[z][ge1] >= 3 : i[z][ge1] -> 1 : subproof
+qed;
+pol 45 5 + s;
+red 1 i[z][b0] 2 i[z][b1] 2 ~i[z][ge2] >= 2 : i[z][ge2] -> 0 : subproof
+qed;
+red 1 ~i[z][b0] 2 ~i[z][b1] 2 i[z][ge2] >= 2 : i[z][ge2] -> 1 : subproof
+qed;
+pol 48 45 + s;
+red 1 i[z][ge1] 1 ~i[z][ge2] 2 ~i[z][eq1] >= 2 : i[z][eq1] -> 0 : subproof
+qed;
+red 1 ~i[z][ge1] 1 i[z][ge2] 1 i[z][eq1] >= 1 : i[z][eq1] -> 1 : subproof
+qed;
+rup 1 ~i[x][eq1] 1 ~i[z][eq1] >= 1 : 17 46 ~ 24 53 21 50 14 43 10 9;
+red 1 i[y][b0] 2 i[y][b1] 3 ~i[y][ge3] >= 3 : i[y][ge3] -> 0 : subproof
+qed;
+red 1 ~i[y][b0] 2 ~i[y][b1] 1 i[y][ge3] >= 1 : i[y][ge3] -> 1 : subproof
+qed;
+pol 58 35 + s;
+red 1 i[y][ge2] 1 ~i[y][ge3] 2 ~i[y][eq2] >= 2 : i[y][eq2] -> 0 : subproof
+qed;
+red 1 ~i[y][ge2] 1 i[y][ge3] 1 i[y][eq2] >= 1 : i[y][eq2] -> 1 : subproof
+qed;
+red 1 i[z][b0] 2 i[z][b1] 3 ~i[z][ge3] >= 3 : i[z][ge3] -> 0 : subproof
+qed;
+red 1 ~i[z][b0] 2 ~i[z][b1] 1 i[z][ge3] >= 1 : i[z][ge3] -> 1 : subproof
+qed;
+pol 67 50 + s;
+red 1 i[z][ge2] 1 ~i[z][ge3] 2 ~i[z][eq2] >= 2 : i[z][eq2] -> 0 : subproof
+qed;
+red 1 ~i[z][ge2] 1 i[z][ge3] 1 i[z][eq2] >= 1 : i[z][eq2] -> 1 : subproof
+qed;
+rup 1 ~i[y][eq2] 1 ~i[z][eq2] >= 1 : ~ 63 72 33 48 60 69 11 12;
+red 1 i[z][b0] 2 i[z][b1] 4 ~i[z][ge4] >= 4 : i[z][ge4] -> 0 : subproof
+qed;
+red 1 ~i[z][b0] 2 ~i[z][b1] >= 0 : i[z][ge4] -> 1 : subproof
+qed;
+pol 77 6 + s;
+pol 77 69 + s;
+red 1 i[z][ge3] 1 ~i[z][ge4] 2 ~i[z][eq3] >= 2 : i[z][eq3] -> 0 : subproof
+qed;
+red 1 ~i[z][ge3] 1 i[z][ge4] 1 i[z][eq3] >= 1 : i[z][eq3] -> 1 : subproof
+qed;
+solx i[x][b0] ~i[x][b1] ~i[y][b0] i[y][b1] i[z][b0] i[z][b1] ~x[d][0_1] ~x[d][0_2] ~x[d][1_2] i[x][ge1] ~i[x][ge2] i[x][eq1] i[y][ge1] i[y][ge2] ~i[y][eq1] i[z][ge1] i[z][ge2] ~i[z][eq1] ~i[y][ge3] i[y][eq2] i[z][ge3] ~i[z][eq2] ~i[z][ge4] i[z][eq3];
+rup 1 ~i[x][eq1] 1 ~i[y][eq2] >= 1 : 31 17 46 ~ 41 56 75 40 55 74 24 63 33 48 67 21 60 14 86;
+red 1 i[y][b0] 2 i[y][b1] 4 ~i[y][ge4] >= 4 : i[y][ge4] -> 0 : subproof
+qed;
+red 1 ~i[y][b0] 2 ~i[y][b1] >= 0 : i[y][ge4] -> 1 : subproof
+qed;
+pol 89 4 + s;
+pol 89 60 + s;
+red 1 i[y][ge3] 1 ~i[y][ge4] 2 ~i[y][eq3] >= 2 : i[y][eq3] -> 0 : subproof
+qed;
+red 1 ~i[y][ge3] 1 i[y][ge4] 1 i[y][eq3] >= 1 : i[y][eq3] -> 1 : subproof
+qed;
+rup 1 ~i[z][eq3] 1 ~i[y][eq3] >= 1 : ~ 83 95 67 58 11 12;
+solx i[x][b0] ~i[x][b1] i[y][b0] i[y][b1] ~i[z][b0] i[z][b1] ~x[d][0_1] ~x[d][0_2] x[d][1_2] i[x][ge1] ~i[x][ge2] i[x][eq1] i[y][ge1] i[y][ge2] ~i[y][eq1] i[z][ge1] i[z][ge2] ~i[z][eq1] i[y][ge3] ~i[y][eq2] ~i[z][ge3] i[z][eq2] ~i[z][ge4] ~i[z][eq3] ~i[y][ge4] i[y][eq3];
+rup 1 ~i[x][eq1] >= 1 : 31 17 46 80 92 ~ 41 56 87 40 55 65 97 98 85 24 33 48 58 69 21 14 99;
+red 1 i[x][b0] 2 i[x][b1] 3 ~i[x][ge3] >= 3 : i[x][ge3] -> 0 : subproof
+qed;
+red 1 ~i[x][b0] 2 ~i[x][b1] 1 i[x][ge3] >= 1 : i[x][ge3] -> 1 : subproof
+qed;
+pol 102 21 + s;
+red 1 i[x][ge2] 1 ~i[x][ge3] 2 ~i[x][eq2] >= 2 : i[x][eq2] -> 0 : subproof
+qed;
+red 1 ~i[x][ge2] 1 i[x][ge3] 1 i[x][eq2] >= 1 : i[x][eq2] -> 1 : subproof
+qed;
+rup 1 ~i[y][eq2] 1 ~i[x][eq2] >= 1 : 17 100 26 19 ~ 63 107 33 60 104 8 7;
+rup 1 ~i[z][eq2] 1 ~i[x][eq2] >= 1 : 17 100 26 19 ~ 72 107 48 69 104 9 10;
+rup 1 ~i[y][eq1] 1 ~i[z][eq1] >= 1 : 31 46 ~ 38 53 35 50 28 43 12 11;
+solx ~i[x][b0] i[x][b1] i[y][b0] ~i[y][b1] i[z][b0] i[z][b1] x[d][0_1] ~x[d][0_2] ~x[d][1_2] i[x][ge1] i[x][ge2] ~i[x][eq1] i[y][ge1] ~i[y][ge2] i[y][eq1] i[z][ge1] i[z][ge2] ~i[z][eq1] ~i[y][ge3] ~i[y][eq2] i[z][ge3] ~i[z][eq2] ~i[z][ge4] i[z][eq3] ~i[y][ge4] ~i[y][eq3] ~i[x][ge3] i[x][eq2];
+rup 1 ~i[y][eq1] 1 ~i[x][eq2] >= 1 : 31 17 46 80 92 100 26 19 ~ 112 110 111 55 74 85 98 97 65 107 48 67 35 104 28 113;
+rup 1 ~i[z][eq3] 1 ~i[y][eq3] >= 1 : ~ 98;
+solx ~i[x][b0] i[x][b1] i[y][b0] i[y][b1] i[z][b0] ~i[z][b1] ~x[d][0_1] x[d][0_2] x[d][1_2] i[x][ge1] i[x][ge2] ~i[x][eq1] i[y][ge1] i[y][ge2] ~i[y][eq1] i[z][ge1] ~i[z][ge2] i[z][eq1] i[y][ge3] ~i[y][eq2] ~i[z][ge3] ~i[z][eq2] ~i[z][ge4] ~i[z][eq3] ~i[y][ge4] i[y][eq3] ~i[x][ge3] i[x][eq2];
+rup 1 ~i[x][eq2] >= 1 : 31 17 46 80 92 100 26 19 ~ 110 111 114 40 65 97 98 85 74 107 33 58 50 104 43 116;
+red 1 i[x][b0] 2 i[x][b1] 4 ~i[x][ge4] >= 4 : i[x][ge4] -> 0 : subproof
+qed;
+red 1 ~i[x][b0] 2 ~i[x][b1] >= 0 : i[x][ge4] -> 1 : subproof
+qed;
+pol 119 2 + s;
+pol 119 104 + s;
+red 1 i[x][ge3] 1 ~i[x][ge4] 2 ~i[x][eq3] >= 2 : i[x][eq3] -> 0 : subproof
+qed;
+red 1 ~i[x][ge3] 1 i[x][ge4] 1 i[x][eq3] >= 1 : i[x][eq3] -> 1 : subproof
+qed;
+rup 1 ~i[y][eq3] 1 ~i[x][eq3] >= 1 : 17 100 26 19 117 109 102 8 ~ 95 58 7;
+rup 1 ~i[z][eq3] 1 ~i[x][eq3] >= 1 : 17 100 26 19 117 109 102 10 ~ 83 67 9;
+rup 1 ~i[y][eq1] 1 ~i[z][eq1] >= 1 : ~ 112;
+solx i[x][b0] i[x][b1] i[y][b0] ~i[y][b1] ~i[z][b0] i[z][b1] x[d][0_1] x[d][0_2] ~x[d][1_2] i[x][ge1] i[x][ge2] ~i[x][eq1] i[y][ge1] ~i[y][ge2] i[y][eq1] i[z][ge1] i[z][ge2] ~i[z][eq1] ~i[y][ge3] ~i[y][eq2] ~i[z][ge3] i[z][eq2] ~i[z][ge4] ~i[z][eq3] ~i[y][ge4] ~i[y][eq3] i[x][ge3] ~i[x][eq2] ~i[x][ge4] i[x][eq3];
+rup 1 ~i[y][eq1] >= 1 : 31 17 46 80 92 100 26 19 122 117 109 127 102 128 97 129 85 ~ 112 55 74 75 65 48 35 69 28 131;
+rup 1 ~i[y][eq2] 1 ~i[z][eq2] >= 1 : 31 17 92 100 26 122 117 109 127 128 97 132 40 65 75 ~;
+solx i[x][b0] i[x][b1] ~i[y][b0] i[y][b1] i[z][b0] ~i[z][b1] x[d][0_1] x[d][0_2] x[d][1_2] i[x][ge1] i[x][ge2] ~i[x][eq1] i[y][ge1] i[y][ge2] ~i[y][eq1] i[z][ge1] ~i[z][ge2] i[z][eq1] ~i[y][ge3] i[y][eq2] ~i[z][ge3] ~i[z][eq2] ~i[z][ge4] ~i[z][eq3] ~i[y][ge4] ~i[y][eq3] i[x][ge3] ~i[x][eq2] ~i[x][ge4] i[x][eq3];
+rup >= 1 : 31 17 46 80 92 100 26 19 122 117 109 127 102 128 97 129 85 132 40 65 75 74 33 50 60 43 134;
+output NONE ;
+conclusion ENUMERATION_COMPLETE 6 : 135;
+end pseudo-Boolean proof;

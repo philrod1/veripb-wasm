@@ -1,4 +1,5 @@
-// Browser smoke test of the page, against a running scripts/serve.py.
+// Browser smoke test of the page, against a running scripts/serve.py, or
+// `cake-service --web web` to also test Certify (the CakePB-CP service).
 //
 // Usage: CHROME=<chrome or chrome-headless-shell> [PLAYWRIGHT_CORE=<path to playwright-core>] \
 //          node web/test/browser-smoke.mjs [base-url]   (default http://127.0.0.1:8000/)
@@ -688,6 +689,39 @@ await ready();
 await command(":verify");
 await command(":check");
 check("solver: the optimum's proof checks", await until(async () => (await page.textContent(".plain-out")).includes("s VERIFIED BOUNDS 2 <= obj <= 2")));
+
+// Certify: the CakePB-CP chain, when the server has the CakePB-CP service.
+const service = await page.evaluate(() => fetch("api/cake/version").then((r) => r.ok).catch(() => false));
+await tab("Solver").click();
+const certifyButton = ".solver-actions button:has-text('Certify')";
+if (!service) {
+  check("certify: hidden without the CakePB-CP service", !(await page.isVisible(certifyButton)));
+} else {
+  check("certify: shown with the CakePB-CP service", await until(() => page.isVisible(certifyButton)));
+  await page.click(certifyButton);
+  const verdict = () => page.textContent(".solver-certificate:not([hidden]) .cert-verdict", { timeout: 1000 }).catch(() => "");
+  check("certify: CakePB-CP verifies the optimum", await until(async () => (await verdict()) === "s VERIFIED BOUNDS 2 <= OBJ <= 2", 30000),
+    await verdict());
+  const certificate = await page.textContent(".solver-certificate");
+  check("certify: the certificate says what was checked", certificate.includes("nqueens_8.core.pbp") && certificate.includes("sha256")
+    && certificate.includes("CakeML"), certificate);
+  check("certify: the encoding and kernel proof added to the files", await until(async () => {
+    const names = await fileNames();
+    return names.includes("nqueens_8.cake.opb") && names.includes("nqueens_8.core.pbp");
+  }));
+  await page.focus(".solver-editor");
+  await page.keyboard.press("End");
+  await page.keyboard.type(" ");
+  check("certify: an edit makes the certificate stale", await page.$eval(".solver-certificate", (e) => e.classList.contains("stale"))
+    && await page.isDisabled(certifyButton));
+  await page.fill(".solver-editor", "( (version 1)\n  (variables (x 0 1))\n  (constraints (c not_equals x x))\n  (prob_type enumerate) )\n");
+  await page.click(".solver-actions button:has-text('Solve')");
+  check("certify: an unsatisfiable model", await until(async () => (await resultTitle()).startsWith("Result: 0 solutions")
+    || (await resultTitle()).startsWith("Result: UNSATISFIABLE")), await resultTitle());
+  check("certify: a new solve clears the certificate", await page.isHidden(".solver-certificate"));
+  await page.click(certifyButton);
+  check("certify: CakePB-CP verifies it", await until(async () => (await verdict()) === "s VERIFIED UNSATISFIABLE", 30000), await verdict());
+}
 
 check("no page errors", errors.length === 0, errors.join(" | "));
 await browser.close();

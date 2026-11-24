@@ -248,16 +248,30 @@ export function createVeripbRunner({ veripbModule, root, memory, onRun, onOutput
  * Runs `module`, a WASI command, with `args` (argv[0] included) on `root`
  * and returns its exit code. Its stdout and stderr go to `onStdout(line)`
  * and `onStderr(line)` a line at a time. A trap (a Rust panic, for one)
- * throws.
+ * throws. With `watch: {path, limit}`, the file at `path` (created empty)
+ * may grow only to `limit` bytes: past that the run stops, the file is
+ * emptied and the exit code is -2.
  */
-export function runCommand(module, args, root, { onStdout, onStderr }) {
+export function runCommand(module, args, root, { onStdout, onStderr, watch = null }) {
   const wasi = createWasi(args, {
     stdout: ConsoleStdout.lineBuffered(onStdout),
     stderr: ConsoleStdout.lineBuffered(onStderr),
     root,
   });
   const instance = new WebAssembly.Instance(module, { wasi_snapshot_preview1: wasi.wasiImport });
-  return wasi.start(instance);
+  if (!watch) return wasi.start(instance);
+  writeFile(root, watch.path, new Uint8Array(0));
+  const watched = fileAt(root, watch.path);
+  watching = { file: watched, limit: watch.limit };
+  try {
+    return wasi.start(instance);
+  } catch (e) {
+    if (e !== STOPPED) throw e;
+    watched.data = new Uint8Array(0);
+    return -2;
+  } finally {
+    watching = null;
+  }
 }
 
 /**

@@ -2,8 +2,10 @@
 
 WebAssembly builds of veripb, veripb-repl and cp-solver, and a browser page
 that runs them: write a constraint model, solve it with a proof, and check
-the proof. The upstream sources are pinned git submodules and are not
-modified. Local changes are kept as patch series and applied into `work/`.
+the proof. An optional server-side service, `cake-service/`, adds
+certification by CakePB-CP, the formally verified checker. The upstream
+sources are pinned git submodules and are not modified. Local changes are
+kept as patch series and applied into `work/`.
 
 | Target | What |
 |---|---|
@@ -30,6 +32,9 @@ modified. Local changes are kept as patch series and applied into `work/`.
 | `web/` | browser page: Solver and Verify tabs, cps and veripb in Web Workers |
 | `scripts/build-web.sh` | builds `web/pkg/` (generated, not tracked) |
 | `scripts/serve.py` | serves `web/` locally |
+| `cake-service/` | the CakePB-CP service: an HTTP service (Rust) that runs `cake_pb_cp` in a sandbox, behind `/api/cake/`; its systemd unit, nginx configuration and AppArmor profile |
+| `scripts/build-cake.sh` | builds `cake_pb_cp` and `cake-service` into `work/cake/bin/` |
+| `scripts/deploy-cake.sh` | installs the CakePB-CP service on a web server (systemd, nginx) |
 
 Trees in `work/`:
 
@@ -40,6 +45,7 @@ Trees in `work/`:
 | `veripb-repl-tui` | `upstream/veripb-repl` | `patches/veripb-repl/`, TUI kept | `web-repl` |
 | `crossterm` | `upstream/crossterm` | `patches/crossterm/` | `web-repl` (`[patch.crates-io]`; veripb-repl-tui depends on it) |
 | `cp-solver-dev` | cp-solver's `dev` branch, its newest commit (fetched by `build-web.sh`, not `prepare.sh`) | none | test builds of `pkg/cps.wasm` |
+| `cakepb` | CakePB (`https://gitlab.com/MIAOresearch/software/cakepb.git`) at the commit in `build-cake.sh`: only `basis_ffi.c` and the `cp/` assembly for this machine (fetched by `build-cake.sh`) | none | `work/cake/bin/cake_pb_cp` |
 
 ## Local changes
 
@@ -158,8 +164,10 @@ batches crash Node.
 
 ## Browser version
 
-`web/` runs cp-solver and veripb-repl in the browser. Nothing runs on a server; files
-live in an in-memory filesystem in the tab and are lost on reload.
+`web/` runs cp-solver and veripb-repl in the browser. Nothing runs on a
+server, except Certify where the server has the CakePB-CP service
+([below](#cakepb-cp-service)); files live in an in-memory filesystem in the
+tab and are lost on reload.
 
 Two tabs, chosen in the header or with `?mode=solver` or `?mode=verify` in
 the URL (the last choice is remembered; Solver by default):
@@ -306,6 +314,25 @@ Solver tab:
   Verify tab and runs `:instance <stem>` there, which loads `<stem>.opb`
   and sources `<stem>.pbp`. Editing the model disables it until the next
   solve. If the REPL is busy, Output says so and nothing is run.
+- **Certify:** shown only when the page's server has the CakePB-CP service
+  (`api/cake/version` answers). Once the model in the editor has been
+  solved, checks the proof with CakePB-CP, in three steps shown as they run:
+  1. the service encodes the model with `cake_pb_cp <stem>.scp`, CakePB-CP's
+     own OPB;
+  2. this browser checks `<stem>.pbp` against that OPB and elaborates it
+     into a kernel proof (`veripb --force-checked-deletion <stem>.cake.opb
+     <stem>.pbp --elaborate <stem>.core.pbp`, `pkg/veripb.wasm`), stopping
+     if the kernel proof grows past the service's proof limit;
+  3. the service checks the kernel proof with `cake_pb_cp <stem>.scp
+     <stem>.core.pbp`.
+
+  The certificate above the result shows CakePB-CP's verdict (`s VERIFIED
+  …`; for an optimisation problem, bounds on the objective as written), the
+  SHA-256 of the model and kernel proof it checked, the time and which
+  `cake_pb_cp` checked it. On a failure it shows the step and its messages.
+  `<stem>.cake.opb` (also when a later step fails) and `<stem>.core.pbp` are
+  added to the files panel. Stop ends a certification. Editing the model
+  greys the certificate and disables Certify until the next solve.
 
 Output and command line (Verify tab):
 - **Input:** one line per Enter. Up and Down step through command history.
@@ -545,7 +572,11 @@ How it works:
   worker of their own so a solve does not hold them up: `cps --check
   --json` (`pkg/cps.wasm`) on the model, its JSON posted back; an answer for
   text since changed is dropped. It also asks once for `cps --constraints
-  --json`, for completion and signatures.
+  --json`, for completion and signatures. Certify runs in
+  `certify-worker.js`: it posts the model to `api/cake/encode`, runs
+  `pkg/veripb.wasm` with `runCommand` (the kernel proof watched against the
+  service's proof limit), then posts the model and kernel proof to
+  `api/cake/check`.
 - **Running veripb:** for each veripb invocation, `host.js` creates a fresh
   veripb instance on the same filesystem, with regular files as
   stdout/stderr. It copies those to `/.tmp/.veripb-stdout` and
@@ -564,7 +595,7 @@ node web/test/transcript.mjs <files-dir> [<dump-dir>] < script.txt
 node web/test/state-check.mjs    # web-repl's JSON views vs the REPL's own :list, :show and :preserved output
 node --max-old-space-size=6000 web/test/large-check.mjs   # opt-in, ~7 GB RAM: a 1.1M-line proof through the views
 node web/test/host-check.mjs     # host.js's fixes to the WASI shim's in-memory files (linear-time writes)
-node web/test/solver-check.mjs   # pkg/cps.wasm on pkg/models: its proofs verify with pkg/veripb.wasm; output as native cps with CPS=<cps>; cps --check's problems; cps --constraints
+node web/test/solver-check.mjs   # pkg/cps.wasm on pkg/models: its proofs verify with pkg/veripb.wasm; output as native cps with CPS=<cps>; cps --check's problems; cps --constraints; runCommand's watch limit
 node web/test/refs-check.mjs     # which words of a proof line are constraint refs (modes/refs.js)
 node web/test/teach-check.mjs    # plain-English explanations: sample lines, and a sweep of veripb's correct instances
 CHROME=<chrome> [PLAYWRIGHT_CORE=<dir>] node web/test/browser-smoke.mjs [url]   # the page in a browser
@@ -587,14 +618,99 @@ exists.
 
 `browser-smoke.mjs` needs the `playwright-core` npm package and a Chrome or
 `chrome-headless-shell` executable, and a running `scripts/serve.py`
-(default URL `http://127.0.0.1:8000/`). It drives the Verify tab: dropped files,
+(default URL `http://127.0.0.1:8000/`), or `cake-service --web web` to
+test Certify too. It drives the Verify tab: dropped files,
 a verify run, example files and double-click `:load`, the
 pane titles and statuses, the database filter, breakpoints, a splitter drag
 remembered across a reload, Tab completion, `:theme`, the transcript, and the Extras
 tab (objective bounds, `:check` verdict), the Preserved tab, the pane filters,
 and the size limits on added files; then the Solver tab: an example solved,
 the result filter, Verify into the REPL and `:check`, the model kept across
-tabs, Verify going stale after an edit, and a broken model's error.
+tabs, Verify going stale after an edit, and a broken model's error. With the
+CakePB-CP service it certifies an optimum and an unsatisfiable model and
+checks the certificate going stale; without it, that Certify is hidden.
+
+## CakePB-CP service
+
+`cake-service/` lets the page certify a solve with CakePB-CP
+(`cake_pb_cp`), the formally verified checker from
+[CakePB](https://gitlab.com/MIAOresearch/software/cakepb), which has no
+WebAssembly build. It runs only `cake_pb_cp`. cps and VeriPB, which are
+not verified, run in the browser (Certify, above). The verdict rests on
+`cake_pb_cp` alone: it reads the model and the kernel proof itself, encodes
+the model itself, and checks the proof against that encoding.
+
+Endpoints (`cake-service/src/lib.rs`):
+
+| Request | Response |
+|---|---|
+| `GET /api/cake/version` | `{cakepb, version, limits}`: the CakePB commit, `cake_pb_cp`'s version lines (CakeML and HOL4 commits), and the size and time limits |
+| `POST /api/cake/encode`, body: the model | 200: `cake_pb_cp model.scp`'s OPB, as text. 422 `{error}`: `cake_pb_cp` could not encode it (its message, e.g. `unsupported constraint: frob`) |
+| `POST /api/cake/check`, multipart: `model`, `proof` (a kernel proof) | 200 `{verified, verdict, output, model_sha256, proof_sha256, seconds}` from `cake_pb_cp model.scp proof.pbp`; `verified` when it printed `s VERIFIED …` (`verdict`) |
+
+Errors are `{error}` with status 400 (malformed), 413 (over a size limit),
+422, 429 (nginx's rate limit), 503 (busy; `Retry-After`), 504 (past the time
+limit) or 500. `cake_pb_cp` exits 0 on most failures, so the service judges
+by its output: an encoding is stdout with nothing on stderr, a check passes
+on an `s VERIFIED` line.
+
+Isolation and limits:
+- **Each run:** a new temporary directory holding only the posted files;
+  `cake_pb_cp` (statically linked) runs in bubblewrap with every namespace
+  unshared (no network, a new PID namespace), all capabilities dropped, a
+  clean environment, and nothing mounted but itself and that directory,
+  read-only. Resource limits: CPU time (`--time-limit`, 60 s; wall clock
+  twice that), address space (CakeML heap + stack + 256 MiB; `--heap` 1024
+  MiB, `--stack` 256 MiB), no core dumps, 1 MiB files, 64 descriptors.
+  Output past its limit (`--opb-limit` 64 MiB for an encoding, 1 MiB for a
+  check) ends the run.
+- **Requests:** `--jobs` (2) runs at a time and `--queue` (8) waiting;
+  past that, 503. Bodies over `--model-limit` (1 MiB) or `--proof-limit` (32
+  MiB) are refused. The log has one line per request: endpoint, size,
+  outcome, never the contents.
+- **Service** (`cake-service/cake-service.service`): a dynamic,
+  unprivileged systemd user; read-only system, no home directories, a
+  private `/tmp`, no devices; `MemoryMax=4G`, `TasksMax=64`; listening on
+  127.0.0.1:8090 only.
+- **nginx** (`cake-service/nginx/`): `/api/cake/` is proxied with 12
+  requests a minute per address (burst 6), 2 connections per address, and
+  34 MiB bodies.
+- **Start-up:** the service runs `cake_pb_cp` once in the sandbox and exits
+  if that fails, so it never runs unsandboxed by accident.
+  `--no-sandbox` (development only) runs it directly.
+
+Deploy on the web server (x86_64 or aarch64 Linux with nginx and systemd;
+needs `bubblewrap`, a C compiler with static glibc, git and cargo):
+
+```
+sudo apt install bubblewrap build-essential
+scripts/deploy-cake.sh          # build, install to /opt/cake-service, self-test, start, configure nginx
+```
+
+Then add `include snippets/cake-service.conf;` to the nginx server block
+that serves the page (once), and `sudo nginx -t && sudo systemctl reload
+nginx`. The page shows Certify once `/api/cake/version` answers.
+`journalctl -u cake-service` shows the service's log. Where AppArmor
+restricts unprivileged user namespaces (Ubuntu 23.10 and later),
+`deploy-cake.sh` installs `cake-service/apparmor/cake-service-bwrap`. That
+profile lets only the service's own copy of bubblewrap
+(`/opt/cake-service/bin/bwrap`) create them. To move to another CakePB
+commit, change `cakepb_commit` in `scripts/build-cake.sh` and deploy again.
+
+Locally, without nginx or the sandbox:
+
+```
+scripts/build-cake.sh
+work/cake/bin/cake-service --cake work/cake/bin/cake_pb_cp --no-sandbox --web web --listen 127.0.0.1:8000
+```
+
+`--web <dir>` serves the page too, with `serve.py`'s headers.
+
+Tests: `CAKE_PB_CP=<cake_pb_cp> cargo test` in `cake-service/`. They cover
+each endpoint, the size, output, CPU-time and wall-clock limits and the
+queue, against a stand-in script. With `$CAKE_PB_CP` set, they also run the
+real `cake_pb_cp` on `tests/data/`: a model and the kernel proof made from
+cp-solver's proof of it.
 
 `compare.sh` builds native veripb and veripb-repl from the unpatched
 submodules. It removes prompts, "Working…" lines and temp-file names from
