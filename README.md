@@ -679,7 +679,9 @@ Isolation and limits:
 - **Each run:** a new temporary directory holding only the posted files;
   `cake_pb_cp` (statically linked) runs in bubblewrap with every namespace
   unshared (no network, a new PID namespace) and no further user
-  namespaces allowed (`--disable-userns`), all capabilities dropped, a
+  namespaces allowed (`--disable-userns`; where `/proc/sys` is read-only,
+  as in a container, bubblewrap cannot apply that, and the service logs
+  that it runs without it), all capabilities dropped, a
   clean environment, and nothing mounted but itself and that directory,
   read-only. Resource limits: CPU time (`--time-limit`; wall clock twice
   that), address space (Linux; CakeML heap + stack + 256 MiB; `--heap` and

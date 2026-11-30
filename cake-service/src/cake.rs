@@ -23,8 +23,11 @@ const STDERR_LIMIT: u64 = 64 * 1024;
 /// How runs are isolated.
 #[derive(Clone, Debug)]
 pub enum Sandbox {
-    /// Inside bubblewrap, this binary.
-    Bwrap(PathBuf),
+    /// Inside bubblewrap, this binary. With `disable_userns`, nothing in the
+    /// sandbox can create further user namespaces (`--disable-userns`),
+    /// which bubblewrap cannot apply where `/proc/sys` is read-only, as in
+    /// a container.
+    Bwrap { bwrap: PathBuf, disable_userns: bool },
     /// Directly, as the service's user: for development only.
     None,
 }
@@ -132,9 +135,10 @@ impl Cake {
         let heap = self.limits.heap_mib.to_string();
         let stack = self.limits.stack_mib.to_string();
         let mut command = match &self.sandbox {
-            Sandbox::Bwrap(bwrap) => {
+            Sandbox::Bwrap { bwrap, disable_userns } => {
                 let mut c = Command::new(bwrap);
-                c.args(["--unshare-all", "--unshare-user", "--disable-userns"])
+                c.args(["--unshare-all", "--unshare-user"])
+                    .args(if *disable_userns { &["--disable-userns"][..] } else { &[] })
                     .args(["--die-with-parent", "--new-session", "--clearenv"])
                     .args(["--setenv", "CML_HEAP_SIZE", &heap, "--setenv", "CML_STACK_SIZE", &stack])
                     .args(["--cap-drop", "ALL", "--proc", "/proc", "--dev", "/dev"])
