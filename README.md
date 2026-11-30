@@ -692,9 +692,10 @@ Isolation and limits:
 - **Requests:** `--jobs` runs at a time and `--queue` waiting; past that,
   503. Bodies over `--model-limit` or `--proof-limit` are refused. The log
   has one line per request: endpoint, size, outcome, never the contents.
-- **Service** (`cake-service/cake-service.service`): a dynamic,
-  unprivileged systemd user; read-only system, no home directories, a
-  private `/tmp`, no devices; network to and from localhost only, listening
+- **Service** (`cake-service/cake-service.service`): the unprivileged
+  system user `cake-service` (created by `deploy-cake.sh`), no home
+  directories, a private `/tmp`, kernel settings, modules, logs and clock
+  protected; network to and from localhost only, listening
   on 127.0.0.1:8090; `MemoryMax=448M` (no swap; a run past it is killed,
   the service carries on), `CPUQuota=100%`, `TasksMax=64`.
 - **nginx** (`cake-service/nginx/`): only the three endpoints are proxied

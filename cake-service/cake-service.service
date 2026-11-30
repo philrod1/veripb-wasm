@@ -1,8 +1,12 @@
 # systemd unit for cake-service, as scripts/deploy-cake.sh installs it.
-# The service runs as a dynamic, unprivileged user, sees the filesystem
-# read-only apart from its own /tmp, talks only to localhost, and runs each
-# cake_pb_cp inside bubblewrap. bubblewrap needs unprivileged user
-# namespaces, so namespace and system-call restrictions are not set here.
+# The service runs as the unprivileged system user cake-service (which
+# deploy-cake.sh creates), with a private /tmp and no access to home
+# directories, talks only to localhost, and runs each cake_pb_cp inside
+# bubblewrap, which mounts nothing but cake_pb_cp and the run's files,
+# read-only. bubblewrap needs unprivileged user namespaces, so namespace
+# and system-call restrictions are not set here. Nor are DynamicUser,
+# ProtectSystem=strict, PrivateDevices or RestrictSUIDSGID: in an LXC
+# container each stops bubblewrap from building its sandbox.
 #
 # Tuning: the service's options are in /etc/cake-service/options
 # (installed from cake-service/options.default if absent); the memory and
@@ -19,12 +23,11 @@ ExecStart=/opt/cake-service/bin/cake-service --cake /opt/cake-service/bin/cake_p
 Restart=on-failure
 RestartSec=5
 
-DynamicUser=yes
+User=cake-service
+Group=cake-service
 NoNewPrivileges=yes
-ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
-PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
@@ -32,7 +35,6 @@ ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
 RestrictRealtime=yes
-RestrictSUIDSGID=yes
 LockPersonality=yes
 SystemCallArchitectures=native
 UMask=0077
