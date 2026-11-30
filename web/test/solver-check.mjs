@@ -4,7 +4,8 @@
 // verify with pkg/veripb.wasm. A broken model must fail with cps's error and
 // write no files, reporting each problem. `cps --check --json` must find no
 // problems in the examples and every problem, with its place, in broken
-// models. `cps --constraints --json` must list the constraint kinds.
+// models. `cps --constraints --json` must list the constraint kinds. A run
+// with a watched file stops once the file passes its limit.
 //
 // Usage: [CPS=<native cps>] node web/test/solver-check.mjs
 // Exit status 1 on any failure.
@@ -28,10 +29,10 @@ const cps = await WebAssembly.compile(readFileSync(join(web, "pkg/cps.wasm")));
 const veripb = await WebAssembly.compile(readFileSync(join(web, "pkg/veripb.wasm")));
 
 /** Runs `module` with `args` on `root`: `{exit, out, err}` (lines). */
-function run(module, args, root) {
+function run(module, args, root, watch = null) {
   const out = [];
   const err = [];
-  const exit = runCommand(module, args, root, { onStdout: (l) => out.push(l), onStderr: (l) => err.push(l) });
+  const exit = runCommand(module, args, root, { onStdout: (l) => out.push(l), onStderr: (l) => err.push(l), watch });
   return { exit, out, err };
 }
 
@@ -117,6 +118,18 @@ const optimumProof = run(veripb, ["veripb", "/opt.opb", "/opt.pbp"], optimise);
 const optimumStatus = optimumProof.out.find((l) => l.startsWith("s ")) ?? "";
 check("optimisation: veripb verifies the proof", optimumProof.exit === 0 && optimumStatus.startsWith("s VERIFIED"),
   `exit ${optimumProof.exit}, ${optimumStatus || optimumProof.err.slice(-1)[0] || "no status"}`);
+
+// runCommand's watch (Certify's elaboration, certify-worker.js): a file that
+// grows past its limit stops the run with exit code -2 and is emptied.
+const elaborate = (limit) => {
+  const result = run(veripb, ["veripb", "--force-checked-deletion", "/opt.opb", "/opt.pbp", "--elaborate", "/opt.core.pbp"],
+    optimise, { path: "opt.core.pbp", limit });
+  return { ...result, core: readFile(optimise, "opt.core.pbp") };
+};
+const whole = elaborate(1 << 30);
+check("watch: elaborates within the limit", whole.exit === 0 && whole.core?.byteLength > 1000, `exit ${whole.exit}`);
+const cut = elaborate(1000);
+check("watch: stops past the limit", cut.exit === -2 && cut.core?.byteLength === 0, `exit ${cut.exit}, ${cut.core?.byteLength} bytes`);
 
 console.log(failures ? `${failures} failed` : "all passed");
 process.exit(failures ? 1 : 0);

@@ -18,6 +18,7 @@ import { createLinks } from "./links.js";
 import { createVim } from "./vim.js";
 import { createVirtualList } from "./vlist.js";
 import { createLineList } from "./linelist.js";
+import { createCertification } from "./certification.js";
 import { bytes } from "../resources.js";
 
 const LAYOUT_KEY = "veripb-repl-enhanced-layout";
@@ -182,7 +183,18 @@ export function mount(root, host) {
       if (full && !full.database?.pending) applyState(full);
     }, 600);
   }
-  const client = connectReplWorker(host, {
+  // The files panel's names (Certify needs the model and proof there).
+  let fileNames = new Set();
+  let certification = null;
+  const client = connectReplWorker({
+    ...host,
+    setFiles(list) {
+      fileNames = new Set(list.map((f) => f.name));
+      host.setFiles(list);
+      certification?.filesChanged();
+      commandBar?.update();
+    },
+  }, {
     what: "REPL",
     // A summary with `database: {pending}` comes first: the panes but the
     // Database take it at once; the full one follows.
@@ -211,6 +223,15 @@ export function mount(root, host) {
   client.commands().then((commands) => {
     setCommands(commands.filter((c) => !c.mode).map((c) => c.name));
     commandBar.describe(commands);
+  });
+  certification = createCertification({
+    getFile: client.getFile,
+    putFile: client.putFile,
+    solved: (stem) => host.solved?.(stem) ?? null,
+    onChange() {
+      commandBar?.update();
+      renderCertification();
+    },
   });
   let commandBar = null;
   const view = new OutputView({
@@ -262,6 +283,9 @@ export function mount(root, host) {
   // Debug, enabled with a formula loaded; at debug>, Step, Back, Continue and
   // Done. Only while the REPL is idle. Tooltips are the commands' usage and
   // summary from veripb-repl (help::COMMANDS, debug::MODE_VOCABULARY).
+  // After Debug, Certify (certification.js), not a REPL command: shown when
+  // the CakePB-CP service answers, enabled when the formula's model and proof
+  // are at hand; it opens the Extras tab, which shows its progress.
   commandBar = (() => {
     const sets = {
       pbp: [["verify", "Verify"], ["check", "Check"], ["undo", "Undo"], ["debug", "Debug"]],
@@ -276,7 +300,14 @@ export function mount(root, host) {
       });
       return button;
     }));
-    const element = el("div", { className: "cmd-bar", role: "toolbar" }, ...buttons);
+    const certify = el("button", { type: "button", className: "cmd", textContent: "Certify", disabled: true, hidden: true });
+    certify.addEventListener("click", () => {
+      const stem = formulaStem();
+      if (!stem) return;
+      selectTab("extras");
+      certification.certify(stem);
+    });
+    const element = el("div", { className: "cmd-bar", role: "toolbar" }, ...buttons, certify);
     element.setAttribute("aria-label", "Commands");
     return {
       element,
@@ -287,6 +318,14 @@ export function mount(root, host) {
           button.hidden = (button.dataset.set === "debug") !== debugging;
           button.disabled = !enabled;
         }
+        const stem = formulaStem();
+        const missing = stem ? certification?.missing(stem, fileNames) : "Certify needs a formula <stem>.opb";
+        const running = certification?.running();
+        certify.hidden = debugging || !certification?.available();
+        certify.disabled = !enabled || !!missing || !!running;
+        certify.title = running ? `Certifying ${running}: see the Extras tab`
+          : missing ? `${missing}.`
+          : `Check ${stem}.pbp for the model ${stem}.scp with CakePB-CP, the verified checker (progress and result in Extras)`;
       },
       describe(commands) {
         for (const button of buttons) {
@@ -606,13 +645,16 @@ export function mount(root, host) {
     }
     const key = sessionKey();
     if (key === extrasFor) {
+      renderCertification();
       renderSummary();
       return;
     }
     extrasFor = key;
     const status = section("Status", working());
     const objective = section("Objective", working());
-    extrasPanel.replaceChildren(status, objective, el("section", { className: "extra extra-summary" }));
+    extrasPanel.replaceChildren(status, el("section", { className: "extra extra-certification" }), objective,
+      el("section", { className: "extra extra-summary" }));
+    renderCertification();
     renderSummary();
     for (const [slot, fetch, make] of [[objective, client.extrasObjective, objectiveSection], [status, client.extrasStatus, statusSection]]) {
       extrasWaiting = slot;
@@ -674,6 +716,16 @@ export function mount(root, host) {
         ? [added.length && `added ${added.join(" ")}`, removed.length && `removed ${removed.join(" ")}`].filter(Boolean).join("; ")
         : "none"],
     ));
+  }
+
+  // The loaded formula's stem: `x` for x.opb.
+  function formulaStem() {
+    return state?.formula?.name.match(/^(.+)\.opb$/i)?.[1] ?? null;
+  }
+  // Certify's progress or certificate for the loaded formula (certification.js).
+  function renderCertification() {
+    const target = extrasPanel.querySelector(".extra-certification");
+    if (target && state?.formula) target.replaceWith(certification.section(formulaStem(), fileNames));
   }
 
   // Counts from the session state; no veripb run.

@@ -1,14 +1,16 @@
 // Solver tab: edit a constraint model (`.scp`), solve it with cp-solver's
 // CLI (`cps`, in solver-worker.js), and hand the OPB and proof it writes to
-// the Verify tab.
+// the Verify tab (where Certify checks them with CakePB-CP).
 //
 // mount(root, host) -> instance
 //   host: { setStatus(text), files() -> [{name, size}], getFile(name) -> Promise<Uint8Array|null>,
 //           putFile(name, bytes), download(name, bytes), verify(stem) }
 //     files: the files panel's; verify(stem): load stem.opb and stem.pbp in the REPL.
-//   instance: { open(name), filesChanged(), note(text), focus(), dirty() -> bool }
+//   instance: { open(name), filesChanged(), note(text), focus(), dirty() -> bool,
+//               solvedModel(stem) -> Uint8Array|null }
 //     open(name): edit model `name` from the files panel; filesChanged():
-//     the files panel's list has changed.
+//     the files panel's list has changed; solvedModel(stem): the model text
+//     the last solve wrote <stem>.opb and <stem>.pbp for, if it was <stem>.
 //
 // The model is solved under its file name: `cps /<stem>.scp --proof /<stem>`
 // writes <stem>.opb and <stem>.pbp, which are added to the files panel.
@@ -102,7 +104,8 @@ export function mount(root, host) {
   verifyButton.classList.add("primary");
   const message = el("span", { className: "solver-message" });
   message.setAttribute("aria-live", "polite");
-  const actions = el("div", { className: "solver-actions" }, solveButton, stopButton, verifyButton, message);
+  const actions = el("div", { className: "solver-actions" },
+    solveButton, stopButton, verifyButton, message);
 
   root.append(bar, main, actions);
 
@@ -134,9 +137,10 @@ export function mount(root, host) {
   function renderState() {
     nameText.textContent = `${name}${dirty() ? " •" : ""}`;
     nameText.title = dirty() ? `${name}, edited since it was opened or saved` : name;
-    verifyButton.disabled = running || !solved || solved.text !== editor.value;
+    const current = !!solved && solved.text === editor.value;
+    verifyButton.disabled = running || !current;
     verifyButton.title = !solved ? "Solve the model first: Verify loads the OPB and proof it writes"
-      : solved.text !== editor.value ? "The model has changed since it was solved: solve it again first"
+      : !current ? "The model has changed since it was solved: solve it again first"
       : `Load ${solved.stem}.opb and ${solved.stem}.pbp into the REPL (Verify tab)`;
   }
   function setModel(newName, text, { isNamed = true } = {}) {
@@ -378,5 +382,6 @@ export function mount(root, host) {
     note,
     focus: () => editor.focus(),
     dirty,
+    solvedModel: (stem) => (solved?.stem === stem ? new TextEncoder().encode(solved.text) : null),
   };
 }

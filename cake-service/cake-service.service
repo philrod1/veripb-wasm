@@ -1,0 +1,41 @@
+# systemd unit for cake-service, as scripts/deploy-cake.sh installs it.
+# The service runs as a dynamic, unprivileged user, sees the filesystem
+# read-only apart from its own /tmp, and runs each cake_pb_cp inside
+# bubblewrap. bubblewrap needs unprivileged user namespaces, so namespace
+# and system-call restrictions are not set here.
+
+[Unit]
+Description=CakePB-CP certification service (cake_pb_cp behind /api/cake/)
+After=network.target
+
+[Service]
+ExecStart=/opt/cake-service/bin/cake-service --cake /opt/cake-service/bin/cake_pb_cp --listen 127.0.0.1:8090
+Restart=on-failure
+RestartSec=5
+
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
+# bubblewrap brings up loopback in each run's network namespace over netlink.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+# Two runs at a time (--jobs 2), each with at most heap + stack + 256 MiB of
+# address space: 1.5 GiB by default.
+MemoryMax=4G
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

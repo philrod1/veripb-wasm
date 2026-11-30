@@ -7,7 +7,9 @@
 // Verify (enhanced mode):
 //   mount(root, host) -> instance
 //     root: element to render into
-//     host: { files: Map<name, Uint8Array>, setStatus(text), setFiles([{name, size}]) }
+//     host: { files: Map<name, Uint8Array>, setStatus(text), setFiles([{name, size}]),
+//             solved(stem) -> Uint8Array|null }
+//       solved: the model the Solver tab last solved as <stem> (what Certify checks)
 //   instance: { putFile(name, bytes), deleteFile(name), getFile(name) -> Promise<Uint8Array|null>,
 //               snapshot() -> Promise<Map<name, Uint8Array>>, run(command), note(text), focus(), unmount(),
 //               resources() -> Promise (see resources.js) }
@@ -86,6 +88,7 @@ async function start() {
     files: new Map(),
     setStatus: setStatus("verify"),
     setFiles: renderFiles,
+    solved: (stem) => solver?.solvedModel(stem) ?? null,
   });
   solver = tabs.solver.instance = solverModule.mount(tabs.solver.root, {
     setStatus: setStatus("solver"),
