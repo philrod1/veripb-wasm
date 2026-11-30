@@ -14,11 +14,16 @@
 //!   printed an `s VERIFIED ...` line, which is `verdict`; `output` is what
 //!   it printed (no comment lines past the first 200 lines).
 //!
-//! Errors are `{error}` with status 400 (malformed request), 413 (a part
-//! over its limit), 422 (encoding failed, or past the OPB size limit), 503
-//! (busy; with Retry-After), 504 (past the time limit) or 500.
+//! Posted files are checked first (`input.rs`): a model must be one
+//! s-expression of text, a kernel proof text with VeriPB's proof header.
+//!
+//! Errors are `{error}` with status 400 (malformed request, or a file that
+//! fails those checks), 413 (a part over its limit), 422 (encoding failed,
+//! past the OPB size limit, or stopped past the memory limit), 503 (busy;
+//! with Retry-After), 504 (past the time limit) or 500.
 
 pub mod cake;
+pub mod input;
 
 use std::sync::Arc;
 
@@ -105,6 +110,10 @@ async fn encode(State(service): State<Arc<Service>>, model: Result<Bytes, BytesR
     if model.is_empty() {
         return error(StatusCode::BAD_REQUEST, "no model: post the .scp as the request body");
     }
+    if let Err(message) = input::model(&model) {
+        log("encode", model.len(), "not a model");
+        return error(StatusCode::BAD_REQUEST, &message);
+    }
     let result = service.cake.run(&[("model.scp", &model)], &["model.scp"], service.limits.opb).await;
     let output = match result {
         Ok(output) => output,
@@ -165,6 +174,10 @@ async fn check(State(service): State<Arc<Service>>, mut multipart: Multipart) ->
     let (Some(model), Some(proof)) = (model, proof) else {
         return error(StatusCode::BAD_REQUEST, "post both fields, 'model' (.scp) and 'proof' (kernel proof)");
     };
+    if let Err(message) = input::model(&model).and_then(|()| input::proof(&proof)) {
+        log("check", model.len() + proof.len(), "not a model and kernel proof");
+        return error(StatusCode::BAD_REQUEST, &message);
+    }
     let files = [("model.scp", &model[..]), ("proof.pbp", &proof[..])];
     let output = match service.cake.run(&files, &["model.scp", "proof.pbp"], CHECK_OUTPUT_LIMIT).await {
         Ok(output) => output,
@@ -224,6 +237,7 @@ fn failed(failure: Failure) -> Response {
         }
         Failure::TimeLimit => error(StatusCode::GATEWAY_TIMEOUT, &message),
         Failure::OutputLimit => error(StatusCode::UNPROCESSABLE_ENTITY, &message),
+        Failure::Killed => error(StatusCode::UNPROCESSABLE_ENTITY, &message),
         Failure::Internal(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "cake_pb_cp could not be run"),
     }
 }
@@ -233,6 +247,7 @@ pub fn describe(failure: &Failure) -> String {
         Failure::Busy => "the service is busy: try again shortly".into(),
         Failure::TimeLimit => "cake_pb_cp ran past this service's time limit".into(),
         Failure::OutputLimit => "cake_pb_cp printed more than this service's limit".into(),
+        Failure::Killed => "cake_pb_cp was stopped: past this service's memory or time limit".into(),
         Failure::Internal(e) => e.clone(),
     }
 }

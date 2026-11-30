@@ -35,6 +35,7 @@ kept as patch series and applied into `work/`.
 | `cake-service/` | the CakePB-CP service: an HTTP service (Rust) that runs `cake_pb_cp` in a sandbox, behind `/api/cake/`; its systemd unit, nginx configuration and AppArmor profile |
 | `scripts/build-cake.sh` | builds `cake_pb_cp` and `cake-service` into `work/cake/bin/` |
 | `scripts/deploy-cake.sh` | installs the CakePB-CP service on a web server (systemd, nginx) |
+| `scripts/check-cake.sh` | checks a running CakePB-CP service from outside, directly or through nginx |
 | `scripts/run-local.sh` | builds everything and serves the page with the CakePB-CP service, for local testing |
 
 Trees in `work/`:
@@ -232,7 +233,7 @@ Files panel (left; "Files" in the header hides and shows it, remembered):
 scripts/prepare.sh
 scripts/build-web.sh [--release]       # cp-solver: dev's newest commit; with --release, upstream/cp-solver (main)
 scripts/serve.py [port] [address]      # default 8000 127.0.0.1; then open http://localhost:8000
-scripts/deploy.sh [dir]                # on a web server: submodules, prepare, build --release, copy web/ to dir (default /var/www/html)
+scripts/deploy.sh [--web-only] [dir]   # on a web server: submodules, prepare, build --release, copy web/ to dir (default /var/www/html), then the CakePB-CP service
 scripts/update-upstream.sh <veripb|veripb-repl|crossterm|cp-solver> [ref]   # move a submodule to its branch head (or ref), re-apply patches, build --release, test; stops before committing
 ```
 
@@ -661,51 +662,99 @@ Endpoints (`cake-service/src/lib.rs`):
 | `POST /api/cake/encode`, body: the model | 200: `cake_pb_cp model.scp`'s OPB, as text. 422 `{error}`: `cake_pb_cp` could not encode it (its message, e.g. `unsupported constraint: frob`) |
 | `POST /api/cake/check`, multipart: `model`, `proof` (a kernel proof) | 200 `{verified, verdict, output, model_sha256, proof_sha256, seconds}` from `cake_pb_cp model.scp proof.pbp`; `verified` when it printed `s VERIFIED …` (`verdict`) |
 
-Errors are `{error}` with status 400 (malformed), 413 (over a size limit),
-422, 429 (nginx's rate limit), 503 (busy; `Retry-After`), 504 (past the time
-limit) or 500. `cake_pb_cp` exits 0 on most failures, so the service judges
-by its output: an encoding is stdout with nothing on stderr, a check passes
-on an `s VERIFIED` line.
+Errors are `{error}` with status 400 (malformed, or a file that fails the
+input checks), 413 (over a size limit), 422, 429 (nginx's rate limit), 503
+(busy; `Retry-After`), 504 (past the time limit) or 500. `cake_pb_cp` exits
+0 on most failures, so the service judges by its output: an encoding is
+stdout with nothing on stderr, a check passes on an `s VERIFIED` line.
+
+Input checks (`cake-service/src/input.rs`), before `cake_pb_cp` runs: each
+file is UTF-8 text with no control characters but tab, line feed and
+carriage return; a model is one s-expression (brackets balanced, nested at
+most 32 deep, nothing after it); a kernel proof starts with
+`pseudo-Boolean proof version `. Posted files are written under fixed names
+(`model.scp`, `proof.pbp`); nothing posted becomes an argument or a path.
 
 Isolation and limits:
 - **Each run:** a new temporary directory holding only the posted files;
   `cake_pb_cp` (statically linked) runs in bubblewrap with every namespace
-  unshared (no network, a new PID namespace), all capabilities dropped, a
+  unshared (no network, a new PID namespace) and no further user
+  namespaces allowed (`--disable-userns`), all capabilities dropped, a
   clean environment, and nothing mounted but itself and that directory,
-  read-only. Resource limits: CPU time (`--time-limit`, 60 s; wall clock
-  twice that), address space (Linux; CakeML heap + stack + 256 MiB; `--heap` 1024
-  MiB, `--stack` 256 MiB, passed as `CML_HEAP_SIZE` and
-  `CML_STACK_SIZE`), no core dumps, 1 MiB files, 64 descriptors.
-  Output past its limit (`--opb-limit` 64 MiB for an encoding, 1 MiB for a
-  check) ends the run.
-- **Requests:** `--jobs` (2) runs at a time and `--queue` (8) waiting;
-  past that, 503. Bodies over `--model-limit` (1 MiB) or `--proof-limit` (32
-  MiB) are refused. The log has one line per request: endpoint, size,
-  outcome, never the contents.
+  read-only. Resource limits: CPU time (`--time-limit`; wall clock twice
+  that), address space (Linux; CakeML heap + stack + 256 MiB; `--heap` and
+  `--stack`, passed as `CML_HEAP_SIZE` and `CML_STACK_SIZE`), no core
+  dumps, 1 MiB files, 64 descriptors. Output past its limit (`--opb-limit`
+  64 MiB for an encoding, 1 MiB for a check) ends the run. A run killed by
+  the memory limit is reported as stopped (422).
+- **Requests:** `--jobs` runs at a time and `--queue` waiting; past that,
+  503. Bodies over `--model-limit` or `--proof-limit` are refused. The log
+  has one line per request: endpoint, size, outcome, never the contents.
 - **Service** (`cake-service/cake-service.service`): a dynamic,
   unprivileged systemd user; read-only system, no home directories, a
-  private `/tmp`, no devices; `MemoryMax=4G`, `TasksMax=64`; listening on
-  127.0.0.1:8090 only.
-- **nginx** (`cake-service/nginx/`): `/api/cake/` is proxied with 12
-  requests a minute per address (burst 6), 2 connections per address, and
-  34 MiB bodies.
+  private `/tmp`, no devices; network to and from localhost only, listening
+  on 127.0.0.1:8090; `MemoryMax=448M` (no swap; a run past it is killed,
+  the service carries on), `CPUQuota=100%`, `TasksMax=64`.
+- **nginx** (`cake-service/nginx/`): only the three endpoints are proxied
+  (version GET, encode and check POST; other `/api/cake/` paths are 404),
+  with body limits set from the service's model and proof limits. Rate
+  limits answer 429 with a JSON `{error}` and `Retry-After`:
+
+  | Zone | Applies to | Limit |
+  |---|---|---|
+  | `cake_run` | encode and check, per address | 6 a minute (3 certifications), burst 4 |
+  | `cake_all` | encode and check, all addresses together | 30 a minute, burst 10 |
+  | `cake_info` | version (asked on every page load), per address | 30 a minute, burst 20 |
+  | `cake_conn` | encode and check, per address | 1 at a time |
 - **Start-up:** the service runs `cake_pb_cp` once in the sandbox and exits
   if that fails, so it never runs unsandboxed by accident.
   `--no-sandbox` (development only) runs it directly.
 
-Deploy on the web server (x86_64 or aarch64 Linux with nginx and systemd;
-needs `bubblewrap`, a C compiler with static glibc, git and cargo):
+Defaults (`cake-service/options.default`, installed as
+`/etc/cake-service/options`) suit a 1 GiB host: `--jobs 1 --queue 4 --heap
+256 --stack 64 --time-limit 60 --proof-limit 16` (a 1 MiB model limit). A
+2 MB kernel proof (nqueens_8) peaks at about 200 MiB and checks in 0.05 s;
+`cake_pb_cp` works with a smaller heap too, only slower.
+
+Deploy on the web server (Debian 13, or another Linux with nginx and
+systemd; x86_64 or aarch64), as the user that owns the checkout:
 
 ```
-sudo apt install bubblewrap build-essential
-scripts/deploy-cake.sh          # build, install to /opt/cake-service, self-test, start, configure nginx
+sudo apt install bubblewrap build-essential git curl nginx    # and Rust: https://rustup.rs
+scripts/deploy.sh               # the page, then the service (--web-only: the page only)
 ```
 
-Then add `include snippets/cake-service.conf;` to the nginx server block
-that serves the page (once), and `sudo nginx -t && sudo systemctl reload
-nginx`. The page shows Certify once `/api/cake/version` answers.
-`journalctl -u cake-service` shows the service's log. Where AppArmor
-restricts unprivileged user namespaces (Ubuntu 23.10 and later),
+`deploy.sh` first checks what the service needs (`deploy-cake.sh
+--preflight`: bubblewrap 0.8 or later, static glibc, cargo, unprivileged
+user namespaces), then builds and copies the page, then runs
+`deploy-cake.sh`: it builds `cake_pb_cp` and `cake-service` (one cargo job
+on a host under 2 GiB), installs them to `/opt/cake-service/bin`, installs
+`/etc/cake-service/options` if absent, runs the sandbox self-test, starts
+the systemd unit, checks the service with `scripts/check-cake.sh`, and
+installs the nginx zones and snippet. Once, add
+`include snippets/cake-service.conf;` to the nginx server block that
+serves the page, then `sudo nginx -t && sudo systemctl reload nginx`. The
+page shows Certify once `/api/cake/version` answers. Then, from anywhere:
+
+```
+scripts/check-cake.sh https://<site>/ --rate
+```
+
+It checks the version, an encoding and a verified check of
+`cake-service/tests/data/`, the refusals (400, 413, 403/405, 404) and, with
+`--rate`, that rapid requests get a 429 (this uses up the address's
+allowance for a minute). `journalctl -u cake-service` shows the service's
+log.
+
+To give the service more room: edit `/etc/cake-service/options` (more
+`--jobs`, a bigger `--heap`), raise the memory and CPU caps to match with
+`sudo systemctl edit cake-service` (`[Service]`, `MemoryMax=`,
+`CPUQuota=`), then `sudo systemctl restart cake-service`. After changing
+`--model-limit` or `--proof-limit`, run `scripts/deploy-cake.sh` again so
+nginx's body limits follow.
+
+Where AppArmor restricts unprivileged user namespaces
+(`kernel.apparmor_restrict_unprivileged_userns`, Ubuntu 23.10 and later),
 `deploy-cake.sh` installs `cake-service/apparmor/cake-service-bwrap`. That
 profile lets only the service's own copy of bubblewrap
 (`/opt/cake-service/bin/bwrap`) create them. To move to another
@@ -734,8 +783,8 @@ work/cake/bin/cake-service --cake work/cake/bin/cake_pb_cp --no-sandbox --web we
 `--web <dir>` serves the page too, with `serve.py`'s headers.
 
 Tests: `CAKE_PB_CP=<cake_pb_cp> cargo test` in `cake-service/`. They cover
-each endpoint, the size, output, CPU-time and wall-clock limits and the
-queue, against a stand-in script. With `$CAKE_PB_CP` set, they also run the
+each endpoint, the input checks, the size, output, CPU-time and wall-clock
+limits, a killed run and the queue, against a stand-in script. With `$CAKE_PB_CP` set, they also run the
 real `cake_pb_cp` on `tests/data/`: a model and the kernel proof made from
 cp-solver's proof of it.
 

@@ -1,7 +1,8 @@
 //! Running cake_pb_cp: one run per request, at most `jobs` at a time, each
 //! in a fresh directory holding only its input files, inside a bubblewrap
-//! sandbox (no network, no other files, a new PID namespace) and under
-//! resource limits (CPU time, address space, wall-clock time, output size).
+//! sandbox (no network, no other files, a new PID namespace, no further
+//! user namespaces) and under resource limits (CPU time, address space,
+//! wall-clock time, output size).
 
 use std::io;
 use std::os::unix::process::ExitStatusExt;
@@ -51,6 +52,9 @@ pub enum Failure {
     TimeLimit,
     /// It printed more than the limit given for its stdout.
     OutputLimit,
+    /// Killed outright (SIGKILL): by the memory limit of the service's
+    /// cgroup, or at the hard CPU limit.
+    Killed,
     /// The sandbox or cake_pb_cp could not be started.
     Internal(String),
 }
@@ -130,7 +134,8 @@ impl Cake {
         let mut command = match &self.sandbox {
             Sandbox::Bwrap(bwrap) => {
                 let mut c = Command::new(bwrap);
-                c.args(["--unshare-all", "--die-with-parent", "--new-session", "--clearenv"])
+                c.args(["--unshare-all", "--unshare-user", "--disable-userns"])
+                    .args(["--die-with-parent", "--new-session", "--clearenv"])
                     .args(["--setenv", "CML_HEAP_SIZE", &heap, "--setenv", "CML_STACK_SIZE", &stack])
                     .args(["--cap-drop", "ALL", "--proc", "/proc", "--dev", "/dev"])
                     .arg("--ro-bind")
@@ -200,8 +205,10 @@ impl Cake {
         if stdout.len() as u64 > stdout_limit {
             return Err(Failure::OutputLimit);
         }
-        if past_cpu_limit(&status) {
-            return Err(Failure::TimeLimit);
+        match killed_by(&status) {
+            Some(libc::SIGXCPU) => return Err(Failure::TimeLimit),
+            Some(_) => return Err(Failure::Killed),
+            None => {}
         }
         Ok(Output { status, stdout, stderr, elapsed: started.elapsed() })
     }
@@ -211,12 +218,12 @@ fn program(command: &Command) -> String {
     command.as_std().get_program().to_string_lossy().into_owned()
 }
 
-/// Killed at the CPU limit: SIGXCPU at the soft limit, SIGKILL at the hard
-/// one. bubblewrap exits with 128 + the signal that killed its child.
-fn past_cpu_limit(status: &ExitStatus) -> bool {
-    let killed = [libc::SIGXCPU, libc::SIGKILL];
-    status.signal().is_some_and(|s| killed.contains(&s))
-        || status.code().is_some_and(|c| killed.iter().any(|s| c == 128 + s))
+/// The limit signal that ended the run, if one did: SIGXCPU at the soft CPU
+/// limit, SIGKILL from the memory limit or at the hard CPU limit. bubblewrap
+/// exits with 128 + the signal that killed its child.
+fn killed_by(status: &ExitStatus) -> Option<i32> {
+    let signal = status.signal().or_else(|| status.code().filter(|&c| c > 128).map(|c| c - 128));
+    signal.filter(|s| [libc::SIGXCPU, libc::SIGKILL].contains(s))
 }
 
 #[cfg(target_os = "linux")]

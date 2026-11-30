@@ -31,10 +31,11 @@ if [ $# -eq 0 ]; then
     exit 0
 fi
 case "$(cat "$1")" in
-    sleep) sleep 30 ;;
-    spin) while :; do :; done ;;
-    flood) yes ;;
-    bad) echo "unsupported constraint: frob" >&2 ;;
+    "(sleep)") sleep 30 ;;
+    "(spin)") while :; do :; done ;;
+    "(flood)") yes ;;
+    "(bad)") echo "unsupported constraint: frob" >&2 ;;
+    "(oom)") kill -9 $$ ;;
     *)
         if [ $# -eq 1 ]; then echo "* the OPB of $(cat "$1")"
         elif grep -q good "$2"; then echo "c checking"; echo "s VERIFIED SATISFIABLE"
@@ -128,15 +129,15 @@ async fn version_and_limits() {
 #[tokio::test]
 async fn encodes_a_model() {
     let app = service(fake_cake(), 1, 0, 5).await;
-    let (status, body) = encode(&app, "queens").await;
+    let (status, body) = encode(&app, "(queens)").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(String::from_utf8(body).unwrap(), "* the OPB of queens\n");
+    assert_eq!(String::from_utf8(body).unwrap(), "* the OPB of (queens)\n");
 }
 
 #[tokio::test]
 async fn reports_what_cannot_be_encoded() {
     let app = service(fake_cake(), 1, 0, 5).await;
-    let (status, body) = encode(&app, "bad").await;
+    let (status, body) = encode(&app, "(bad)").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(error_of(&body), "unsupported constraint: frob");
     let (status, body) = encode(&app, "").await;
@@ -146,14 +147,14 @@ async fn reports_what_cannot_be_encoded() {
 #[tokio::test]
 async fn checks_a_proof() {
     let app = service(fake_cake(), 1, 0, 5).await;
-    let (status, value) = check(&app, b"queens", b"good proof").await;
+    let (status, value) = check(&app, b"(queens)", b"pseudo-Boolean proof version 3.0\ngood").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(value["verified"], true);
     assert_eq!(value["verdict"], "s VERIFIED SATISFIABLE");
     assert_eq!(value["output"], serde_json::json!(["c checking", "s VERIFIED SATISFIABLE"]));
-    assert_eq!(value["model_sha256"], "8e4f30f0e782df4297c0eb8757560472eec82897eae8eb11142ed383eba21582");
+    assert_eq!(value["model_sha256"], "ffb9495b8976708739b41612934b78ec5bd139634df57438a07ce74b533a30f7");
 
-    let (status, value) = check(&app, b"queens", b"bad proof").await;
+    let (status, value) = check(&app, b"(queens)", b"pseudo-Boolean proof version 3.0\nbad").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(value["verified"], false);
     assert!(value["verdict"].is_null());
@@ -163,10 +164,45 @@ async fn checks_a_proof() {
 #[tokio::test]
 async fn rejects_malformed_checks() {
     let app = service(fake_cake(), 1, 0, 5).await;
-    let (status, body) = send(&app, multipart(&[("model", b"queens")])).await;
+    let (status, body) = send(&app, multipart(&[("model", b"(queens)")])).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{}", error_of(&body));
-    let (status, body) = send(&app, multipart(&[("model", b"queens"), ("proof", b"good"), ("other", b"x")])).await;
+    let (status, body) = send(&app, multipart(&[("model", b"(queens)"), ("proof", b"pseudo-Boolean proof version 3.0\ngood"), ("other", b"x")])).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{}", error_of(&body));
+}
+
+/// Files that aren't a model or a kernel proof never reach cake_pb_cp.
+#[tokio::test]
+async fn rejects_what_is_not_a_model_or_proof() {
+    let app = service(fake_cake(), 1, 0, 5).await;
+    for (model, why) in [
+        ("queens", "start with '('"),
+        ("(queens", "do not balance"),
+        ("(queens) (more)", "after its closing"),
+        ("(que\0ens)", "control character"),
+        (&format!("{}{}", "(".repeat(40), ")".repeat(40)), "deep"),
+    ] {
+        let (status, body) = encode(&app, model).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{model:?}");
+        assert!(error_of(&body).contains(why), "{model:?}: {}", error_of(&body));
+    }
+    let (status, body) = send(&app, Request::post("/api/cake/encode").body(Body::from(&b"(a \xff)"[..])).unwrap()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(error_of(&body).contains("UTF-8"));
+    let (status, body) = send(&app, multipart(&[("model", b"queens"), ("proof", b"pseudo-Boolean proof version 3.0\ngood")])).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(error_of(&body).contains("model"));
+    let (status, body) = send(&app, multipart(&[("model", b"(queens)"), ("proof", b"good proof")])).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(error_of(&body).contains("proof version"));
+}
+
+/// A run killed outright (the memory limit's SIGKILL) is reported as such.
+#[tokio::test]
+async fn reports_killed_runs() {
+    let app = service(fake_cake(), 1, 0, 5).await;
+    let (status, body) = encode(&app, "(oom)").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(error_of(&body).contains("memory"), "{}", error_of(&body));
 }
 
 #[tokio::test]
@@ -175,10 +211,10 @@ async fn limits_request_sizes() {
     let (status, body) = encode(&app, &"x".repeat(2000)).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
     error_of(&body);
-    let (status, body) = send(&app, multipart(&[("model", &[b'x'; 2000]), ("proof", b"good")])).await;
+    let (status, body) = send(&app, multipart(&[("model", &[b'x'; 2000]), ("proof", b"pseudo-Boolean proof version 3.0\ngood")])).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
     assert!(error_of(&body).contains("model"));
-    let (status, body) = send(&app, multipart(&[("model", b"queens"), ("proof", &[b'x'; 5000])])).await;
+    let (status, body) = send(&app, multipart(&[("model", b"(queens)"), ("proof", &[b'x'; 5000])])).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
     assert!(error_of(&body).contains("proof"));
 }
@@ -186,7 +222,7 @@ async fn limits_request_sizes() {
 #[tokio::test]
 async fn limits_output() {
     let app = service(fake_cake(), 1, 0, 5).await;
-    let (status, body) = encode(&app, "flood").await;
+    let (status, body) = encode(&app, "(flood)").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(error_of(&body).contains("larger than"));
 }
@@ -195,7 +231,7 @@ async fn limits_output() {
 async fn limits_wall_clock_time() {
     let app = service(fake_cake(), 1, 0, 1).await;
     let started = std::time::Instant::now();
-    let (status, body) = encode(&app, "sleep").await;
+    let (status, body) = encode(&app, "(sleep)").await;
     assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "{}", error_of(&body));
     assert!(started.elapsed() < Duration::from_secs(5));
 }
@@ -204,7 +240,7 @@ async fn limits_wall_clock_time() {
 async fn limits_cpu_time() {
     let app = service(fake_cake(), 1, 0, 1).await;
     let started = std::time::Instant::now();
-    let (status, body) = encode(&app, "spin").await;
+    let (status, body) = encode(&app, "(spin)").await;
     assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "{}", error_of(&body));
     assert!(started.elapsed() < Duration::from_millis(1900), "stopped by the wall clock, not the CPU limit");
 }
@@ -214,19 +250,19 @@ async fn turns_away_requests_past_the_queue() {
     let app = service(fake_cake(), 1, 0, 2).await;
     let first = tokio::spawn({
         let app = app.clone();
-        async move { encode(&app, "sleep").await }
+        async move { encode(&app, "(sleep)").await }
     });
     tokio::time::sleep(Duration::from_millis(300)).await;
     let response = app
         .clone()
-        .oneshot(Request::post("/api/cake/encode").body(Body::from("queens")).unwrap())
+        .oneshot(Request::post("/api/cake/encode").body(Body::from("(queens)")).unwrap())
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert!(response.headers().contains_key("retry-after"));
     assert_eq!(first.await.unwrap().0, StatusCode::GATEWAY_TIMEOUT);
     // The place is free again.
-    assert_eq!(encode(&app, "queens").await.0, StatusCode::OK);
+    assert_eq!(encode(&app, "(queens)").await.0, StatusCode::OK);
 }
 
 /// The real cake_pb_cp on tests/data: a model and the kernel proof

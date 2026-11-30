@@ -1,15 +1,21 @@
 # systemd unit for cake-service, as scripts/deploy-cake.sh installs it.
 # The service runs as a dynamic, unprivileged user, sees the filesystem
-# read-only apart from its own /tmp, and runs each cake_pb_cp inside
-# bubblewrap. bubblewrap needs unprivileged user namespaces, so namespace
-# and system-call restrictions are not set here.
+# read-only apart from its own /tmp, talks only to localhost, and runs each
+# cake_pb_cp inside bubblewrap. bubblewrap needs unprivileged user
+# namespaces, so namespace and system-call restrictions are not set here.
+#
+# Tuning: the service's options are in /etc/cake-service/options
+# (installed from cake-service/options.default if absent); the memory and
+# CPU caps below suit a 1 GiB host and are raised with a drop-in
+# (systemctl edit cake-service).
 
 [Unit]
 Description=CakePB-CP certification service (cake_pb_cp behind /api/cake/)
 After=network.target
 
 [Service]
-ExecStart=/opt/cake-service/bin/cake-service --cake /opt/cake-service/bin/cake_pb_cp --listen 127.0.0.1:8090
+EnvironmentFile=-/etc/cake-service/options
+ExecStart=/opt/cake-service/bin/cake-service --cake /opt/cake-service/bin/cake_pb_cp --listen 127.0.0.1:8090 $CAKE_SERVICE_OPTIONS
 Restart=on-failure
 RestartSec=5
 
@@ -28,13 +34,20 @@ ProtectHostname=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
+SystemCallArchitectures=native
 UMask=0077
 # bubblewrap brings up loopback in each run's network namespace over netlink.
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+IPAddressAllow=localhost
+IPAddressDeny=any
 
-# Two runs at a time (--jobs 2), each with at most heap + stack + 256 MiB of
-# address space: 1.5 GiB by default.
-MemoryMax=4G
+# One run at a time by default (--jobs 1, heap 256 MiB + stack 64 MiB; a
+# 2 MB kernel proof peaks at about 200 MiB). A run past the cap is killed
+# and reported as such; the service carries on.
+MemoryMax=448M
+MemorySwapMax=0
+OOMPolicy=continue
+CPUQuota=100%
 TasksMax=64
 
 [Install]

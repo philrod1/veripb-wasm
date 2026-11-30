@@ -1,0 +1,18 @@
+# cake-service's options (see cake-service/src/main.rs), read by its systemd
+# unit from /etc/cake-service/options. scripts/deploy-cake.sh installs this
+# file there only if none is present, so edits there survive deploys.
+# After editing: sudo systemctl restart cake-service
+#
+# Defaults for a 1 GiB host:
+#   --jobs 1           runs at a time
+#   --queue 4          requests that may wait for a run
+#   --heap 256         CakeML heap per run, MiB
+#   --stack 64         CakeML stack per run, MiB
+#   --time-limit 60    CPU seconds per run (wall clock: twice this)
+#   --proof-limit 16   largest kernel proof, MiB
+#   --model-limit 1    largest model, MiB (the default)
+# With more runs or a bigger heap, raise MemoryMax (and CPUQuota) to match:
+# sudo systemctl edit cake-service. deploy-cake.sh sets nginx's body limits
+# from --model-limit and --proof-limit here: after changing either, run
+# scripts/deploy-cake.sh again.
+CAKE_SERVICE_OPTIONS="--jobs 1 --queue 4 --heap 256 --stack 64 --time-limit 60 --proof-limit 16"
