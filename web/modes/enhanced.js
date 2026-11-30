@@ -263,6 +263,8 @@ export function mount(root, host) {
   // Debug, enabled with a formula loaded; at debug>, Step, Back, Continue and
   // Done. Only while the REPL is idle. Tooltips are the commands' usage and
   // summary from veripb-repl (help::COMMANDS, debug::MODE_VOCABULARY).
+  // At the right, Certify ▸, not a REPL command: it opens the Certify tab on
+  // the loaded formula's stem (host.certify), as Verify ▸ in the Solve tab.
   commandBar = (() => {
     const sets = {
       pbp: [["verify", "Verify"], ["check", "Check"], ["undo", "Undo"], ["debug", "Debug"]],
@@ -277,7 +279,12 @@ export function mount(root, host) {
       });
       return button;
     }));
-    const element = el("div", { className: "cmd-bar", role: "toolbar" }, ...buttons);
+    const certify = el("button", { type: "button", className: "cmd handoff", textContent: "Certify ▸", disabled: true });
+    certify.addEventListener("click", () => {
+      const stem = formulaStem();
+      if (stem) host.certify(stem);
+    });
+    const element = el("div", { className: "cmd-bar", role: "toolbar" }, ...buttons, certify);
     element.setAttribute("aria-label", "Commands");
     return {
       element,
@@ -288,6 +295,11 @@ export function mount(root, host) {
           button.hidden = (button.dataset.set === "debug") !== debugging;
           button.disabled = !enabled;
         }
+        const stem = formulaStem();
+        certify.hidden = debugging;
+        certify.disabled = !stem;
+        certify.title = stem ? `Open the Certify tab on ${stem}: CakePB-CP's check, and its encoding and kernel proof compared with ${stem}.opb and ${stem}.pbp`
+          : "Load a formula <stem>.opb first: Certify ▸ opens the Certify tab on its stem";
       },
       describe(commands) {
         for (const button of buttons) {

@@ -423,6 +423,9 @@ Verify tab (enhanced mode):
   history and the transcript), only while the REPL is idle; tooltips are the
   commands' usage and summary from veripb-repl (`help::COMMANDS`,
   `debug::MODE_VOCABULARY`, sent by `vr_commands`).
+- **Certify ▸:** at the right of the command buttons, outside `:debug` mode;
+  with a formula loaded, shows the Certify tab on its stem (`x` for
+  `x.opb` or `x.cake.opb`).
 - **Statistics:** click a pane's title (or focus it and press Enter):
   - **Proof:** lines by rule as a donut (the five most frequent, the rest
     as "other"; hover a slice or legend row for its share), and every rule
@@ -537,8 +540,8 @@ Differences from `veripb-repl --plain`:
 Certify tab (`modes/certify.js`), for one stem at a time:
 - **Stem:** chosen from the stems with a `.scp`, `.opb`, `.pbp`,
   `.cake.opb` or `.core.pbp` in the files panel; it follows the formula
-  loaded in Verify and the last solve, and Certify ▸ (Solve) and "Open in
-  Certify" (Verify's Extras) set it.
+  loaded in Verify and the last solve, and Certify ▸ (Solve and Verify) and
+  "Open in Certify" (Verify's Extras) set it.
 - **Pipeline:** the stem's files, present or missing, and each step's state:
   cps writes `<stem>.opb` and `<stem>.pbp` (Solve); then Certify's steps
   and the verdict.
@@ -576,9 +579,38 @@ Certify tab (`modes/certify.js`), for one stem at a time:
   compared the same way, and `preserved:` as a set. The list shows the
   differences (or all rows), filtered by label; clicking a row shows both
   as written and in normal form.
-- **Proofs:** `<stem>.pbp` and the kernel proof `<stem>.core.pbp` side by
-  side, each with its lines, size, rules used (counted) and conclusion.
-  They differ by design: the kernel proof is VeriPB's elaboration.
+- **Proofs:** `<stem>.pbp` and the kernel proof `<stem>.core.pbp`, each
+  with its lines, size, rules used (counted) and conclusion, compared step
+  by step (`compare/pbp.js`, in `compare-worker.js`). A step is a
+  statement with any subproof it opens; the header, `f N ;`, comments
+  (`*`, `%`) and `qed` lines are not steps, and `del`, `delc`, `deld`
+  and `delr` are one rule. Steps are paired in order by rule, skipping
+  steps on one side where that brings the rules back in line. A pair is:
+  - **same:** the same constraint in normal form (`rup`, `red`, `a`,
+    `ia`, `pbc`, `e`), the same solution (`sol`, `soli`, `solx`: cps's
+    literals all in the kernel proof's full assignment), the same
+    `output`, `conclusion` or `end` without hints, or the same
+    constraints named (`pol`, `del`: below);
+  - **rewritten:** the same constraint by another rule (`red` as `rup`);
+  - **same rule:** a `pol` or `del` when `<stem>.cake.opb` is not in the
+    files panel, or another rule with nothing to compare;
+  - **differs**, or **only cps** / **only kernel** for a step on one side.
+
+  cps's proof names constraints by label, the kernel proof by ID. The
+  encoding's constraints (`<stem>.cake.opb`) have IDs 1 to N in order (an
+  `=` takes two); each constraint the kernel proof derives takes the next:
+  `rup`, `pol`, `a`, `ia`, `pbc`, `dom`, `solx` and `soli` one, and a
+  `red` or `dom` with a subproof one for its negation as the subproof
+  opens, one for each `proofgoal`'s, and its own as it closes. A cps label
+  is the ID of the kernel step paired with the latest cps step carrying it,
+  or else of the encoding's constraint with that label; a `pol`'s terms
+  must then be the kernel's, and a `del`'s IDs the kernel's. The detail
+  shows cps's step with IDs for its labels (`@x?`: a label with no ID).
+
+  The summary says where the kernel proof stops when VeriPB stopped
+  elaborating. The list shows the differences (or all rows), filtered by
+  rule or text; clicking a row shows both steps with their line numbers and
+  subproofs, and what was compared.
 
 How it works:
 - **Shell:** `index.html`, `style.css` and `shell.js` provide the tab bar,
@@ -639,7 +671,7 @@ node web/test/host-check.mjs     # host.js's fixes to the WASI shim's in-memory 
 node web/test/solver-check.mjs   # pkg/cps.wasm on pkg/models: its proofs verify with pkg/veripb.wasm; output as native cps with CPS=<cps>; cps --check's problems; cps --constraints; runCommand's watch limit
 node web/test/refs-check.mjs     # which words of a proof line are constraint refs (modes/refs.js)
 node web/test/teach-check.mjs    # plain-English explanations: sample lines, and a sweep of veripb's correct instances
-node web/test/compare-check.mjs  # compare/opb.js's normal form; with CPS and CAKE_PB_CP, the examples encoded both ways (GCS_SCP_CASES: every case)
+node web/test/compare-check.mjs  # compare/opb.js and compare/pbp.js; with CPS and CAKE_PB_CP, the examples encoded both ways, and with VERIPB their proofs elaborated and compared step by step (GCS_SCP_CASES: every case)
 CHROME=<chrome> [PLAYWRIGHT_CORE=<dir>] node web/test/browser-smoke.mjs [url]   # the page in a browser
 ```
 
@@ -669,12 +701,13 @@ tab (objective bounds, `:check` verdict), the Preserved tab, the pane filters,
 and the size limits on added files; then the Solve tab: an example solved,
 the result filter, Verify into the REPL and `:check`, the model kept across
 tabs, Verify going stale after an edit, and a broken model's error. With the
-CakePB-CP service, through the Certify tab (opened by Certify ▸ and by
-Extras' link), it certifies an optimum and an unsatisfiable model, checks
-that the constraints match, the proofs side by side, the certificate going
+CakePB-CP service, through the Certify tab (opened by Certify ▸ in Solve and
+Verify and by Extras' link), it certifies an optimum and an unsatisfiable model, checks
+that the constraints match and the proof steps line up, the certificate going
 stale in Certify and in Extras when the proof is rewritten, and Certify
 disabled for a stem without a model; without the service, there is no
-Certify button, and an added CakePB-CP encoding is still compared.
+Certify button, an added CakePB-CP encoding is still compared, and the
+Proofs view says it needs the kernel proof.
 
 ## CakePB-CP service
 

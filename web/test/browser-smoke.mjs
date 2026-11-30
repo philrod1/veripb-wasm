@@ -695,7 +695,11 @@ check("solver: the optimum's proof checks", await until(async () => (await page.
 // CakePB-CP's encoding and kernel proof with cps's; Verify's Extras shows
 // the certification in one line, with a link to the Certify tab.
 check("tabs: Solve, Verify, Certify", (await page.$$eval("#tabs button", (b) => b.map((x) => x.textContent))).join() === "Solve,Verify,Certify");
-check("certify: no Certify command in the Verify tab", (await page.$$(".cmd-bar .cmd:has-text('Certify')")).length === 0);
+// Verify's Certify ▸ opens the Certify tab on the loaded formula's stem.
+await tab("Verify").click();
+await page.click(".cmd-bar .cmd:has-text('Certify ▸')");
+check("certify: Verify's Certify ▸ opens the Certify tab", await until(() => page.isVisible(".certify-bar")));
+check("certify: on the loaded formula's stem", (await page.inputValue(".certify-stem")) === "nqueens_8", await page.inputValue(".certify-stem"));
 const service = await page.evaluate(() => fetch("api/cake/version").then((r) => r.ok).catch(() => false));
 const certifyButton = ".certify-bar button:has-text('Certify')";
 const certifyText = (selector) => page.textContent(`.mode-certify ${selector}`, { timeout: 1000 }).catch(() => "");
@@ -713,6 +717,10 @@ if (!service) {
   check("certify: an added encoding is compared", await until(async () => (await certifyText(".cmp-summary")).includes("The constraints differ")),
     await certifyText(".cmp-summary"));
   check("certify: its rows listed", await until(async () => (await certifyText(".cmp-list")).includes("only cps")));
+  await page.click(".certify-views .tab:has-text('Proofs')");
+  check("certify: comparing proofs needs the kernel proof", await until(async () => (await certifyText(".certify-proofs .cmp-message")).includes("nqueens_8.core.pbp")),
+    await certifyText(".certify-proofs .cmp-message"));
+  await page.click(".certify-views .tab:has-text('Encodings')");
 } else {
   check("certify: Certify enabled for the solved model", await until(() => page.isEnabled(certifyButton)));
   await page.click(certifyButton);
@@ -730,10 +738,23 @@ if (!service) {
   check("certify: the constraints match", await until(async () => (await certifyText(".cmp-summary")).includes("The constraints match")),
     await certifyText(".cmp-summary"));
   await page.click(".certify-views .tab:has-text('Proofs')");
-  check("certify: the proofs side by side", await until(async () => {
-    const text = await certifyText(".certify-proofs");
+  check("certify: both proofs described", await until(async () => {
+    const text = await certifyText(".certify-proofs .proof-heads");
     return text.includes("nqueens_8.pbp") && text.includes("nqueens_8.core.pbp") && text.includes(" lines");
-  }), (await certifyText(".certify-proofs")).slice(0, 200));
+  }), (await certifyText(".certify-proofs .proof-heads")).slice(0, 200));
+  check("certify: the proof steps line up", await until(async () => (await certifyText(".certify-proofs .cmp-summary")).includes("The steps line up")),
+    await certifyText(".certify-proofs .cmp-summary"));
+  check("certify: every pol and del checked by the constraints it names", !(await page.$(".certify-proofs .cmp-count.paired")));
+  await page.fill(".certify-proofs .pane-filter", "conclusion");
+  check("certify: a step paired with its elaboration", await until(async () => {
+    const row = await certifyText(".certify-proofs .cmp-list .cmp-row");
+    return row.startsWith("conclusion") && row.includes("same");
+  }), await certifyText(".certify-proofs .cmp-list .cmp-row"));
+  await page.click(".certify-proofs .cmp-list .cmp-row");
+  check("certify: its detail shows both steps", await until(async () => {
+    const text = await certifyText(".certify-proofs .cmp-detail");
+    return text.includes("cps: nqueens_8.pbp") && text.includes("kernel proof: nqueens_8.core.pbp") && text.includes("compared as");
+  }), (await certifyText(".certify-proofs .cmp-detail")).slice(0, 200));
   await page.click(".certify-views .tab:has-text('Encodings')");
   // Verify's Extras: the certification in one line, with a link.
   await tab("Verify").click();

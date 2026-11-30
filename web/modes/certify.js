@@ -1,8 +1,8 @@
 // Certify tab: certifies a stem's proof with CakePB-CP (modes/certification.js)
-// and compares CakePB-CP's files with cps's: the encodings <stem>.cake.opb
-// and <stem>.opb constraint by constraint (compare/opb.js, in
-// compare-worker.js), and the proofs <stem>.core.pbp and <stem>.pbp side by
-// side.
+// and compares CakePB-CP's files with cps's, in compare-worker.js: the
+// encodings <stem>.cake.opb and <stem>.opb constraint by constraint
+// (compare/opb.js), and the kernel proof <stem>.core.pbp with <stem>.pbp step
+// by step (compare/pbp.js).
 //
 // mount(root, host) -> instance
 //   host: { setStatus(text), files() -> [{name, size}], getFile(name) -> Promise<Uint8Array|null>,
@@ -18,7 +18,6 @@
 // encoding and the kernel proof, which Certify writes).
 
 import { createVirtualList } from "./vlist.js";
-import { createLineList } from "./linelist.js";
 import { bytes } from "../resources.js";
 
 const el = (tag, props = {}, ...children) => {
@@ -32,6 +31,8 @@ const decoder = new TextDecoder();
 // The order Certify's steps run in, and how the pipeline names them.
 const STEP_ORDER = ["encode", "elaborate", "check", "done"];
 const STATUS_TEXT = { same: "same", differs: "differs", "only-left": "only cps", "only-right": "only CakePB-CP", none: "neither" };
+const PROOF_STATUS_TEXT = { same: "same", rewritten: "rewritten", paired: "same rule", differs: "differs", "only-left": "only cps", "only-right": "only kernel" };
+const PROOF_ALIKE = new Set(["same", "rewritten", "paired"]);
 
 /** The stem a file belongs to, or null. */
 function stemOf(name) {
@@ -43,10 +44,10 @@ function proofStats(lines) {
   const rules = new Map();
   let conclusion = null;
   for (const line of lines) {
-    const word = line.trim().split(/\s+/, 1)[0];
+    const word = line.trim().split(/\s+/, 1)[0].replace(/;$/, "");
     if (!word || word.startsWith("*") || word === "pseudo-Boolean") continue;
     if (word === "conclusion") conclusion = line.trim();
-    const rule = word.startsWith("@") ? line.trim().split(/\s+/)[1] ?? word : word;
+    const rule = word.startsWith("@") ? line.trim().split(/\s+/)[1]?.replace(/;$/, "") ?? word : word;
     rules.set(rule, (rules.get(rule) ?? 0) + 1);
   }
   const top = [...rules].sort((a, b) => b[1] - a[1]);
@@ -84,29 +85,52 @@ export function mount(root, host) {
     proofs: el("button", { type: "button", className: "tab", textContent: "Proofs" }),
   };
   const viewBar = el("div", { className: "certify-views", role: "tablist" }, views.encodings, views.proofs);
-  const summary = el("div", { className: "cmp-summary" });
-  const onlyDifferences = el("input", { type: "checkbox" });
-  const filter = el("input", { type: "search", className: "pane-filter", placeholder: "filter labels" });
-  const controls = el("div", { className: "cmp-controls" },
-    el("label", {}, onlyDifferences, " differences only"), filter);
-  const header = el("div", { className: "row cmp-row cmp-header" },
-    el("span", { className: "cmp-label", textContent: "label" }), el("span", { className: "cmp-status", textContent: "status" }),
-    el("span", { className: "cmp-left", textContent: "cps" }), el("span", { className: "cmp-right", textContent: "CakePB-CP" }));
-  const listBody = el("div", { className: "cmp-list" });
-  const detail = el("div", { className: "cmp-detail", hidden: true });
-  const encodingsMessage = el("p", { className: "muted cmp-message", hidden: true });
-  const encodingsPanel = el("div", { className: "certify-panel certify-encodings" },
-    summary, controls, encodingsMessage, header, listBody, detail);
+  const encodings = comparisonList({
+    headings: ["label", "status", "cps", "CakePB-CP"],
+    statusText: { ...STATUS_TEXT, "only-right": "only CakePB-CP" },
+    filterPlaceholder: "filter labels",
+    cells: (row) => [row.label ?? "(unlabelled)", row.left.join(" "), row.right.join(" ")],
+    search: (row) => row.label ?? "",
+    differs: (row) => row.status !== "same",
+    detail(row) {
+      const side = (title, written, normal) => el("div", { className: "cmp-side" },
+        el("h4", { textContent: title }),
+        el("pre", { textContent: written.length ? written.join("\n") : "(none)" }),
+        el("div", { className: "muted", textContent: "normal form" }),
+        el("pre", { textContent: normal.length ? normal.join("\n") : "(none)" }));
+      return [
+        el("div", { className: "cmp-detail-head", textContent: `${row.label ?? "(unlabelled)"}: ${STATUS_TEXT[row.status]}` }),
+        el("div", { className: "cmp-sides" },
+          side(`cps: ${stem}.opb`, row.left, row.leftNormal),
+          side(`CakePB-CP: ${stem}.cake.opb`, row.right, row.rightNormal))];
+    },
+  });
+  const encodingsPanel = el("div", { className: "certify-panel certify-encodings" }, ...encodings.parts);
 
-  const proofSide = (title) => {
-    const head = el("div", { className: "proof-head" });
-    const body = el("div", { className: "proof-body" });
-    const lines = [];
-    return { title, head, body, lines, list: null, element: el("div", { className: "proof-side" }, head, body) };
-  };
-  const proofs = { left: proofSide("cps"), right: proofSide("CakePB-CP kernel proof") };
+  const stepText = (step) => (step ? `${step.line}  ${step.text}${step.body.length ? `  (+${step.body.length} subproof lines)` : ""}` : "");
+  const proofList = comparisonList({
+    headings: ["rule", "status", "cps", "kernel proof"],
+    statusText: PROOF_STATUS_TEXT,
+    filterPlaceholder: "filter rules and steps",
+    cells: (row) => [row.rule, stepText(row.left), stepText(row.right)],
+    search: (row) => `${row.rule} ${row.left?.text ?? ""} ${row.right?.text ?? ""}`,
+    differs: (row) => !PROOF_ALIKE.has(row.status),
+    detail(row) {
+      const side = (title, step) => el("div", { className: "cmp-side" },
+        el("h4", { textContent: title }),
+        el("pre", { textContent: step ? [step, ...step.body].map((s) => `${s.line}  ${s.text}`).join("\n") : "(none)" }),
+        ...(step?.compared ? [el("div", { className: "muted", textContent: "compared as" }), el("pre", { textContent: step.compared })] : []));
+      return [
+        el("div", { className: "cmp-detail-head", textContent: `${row.rule}: ${PROOF_STATUS_TEXT[row.status]}` }),
+        el("div", { className: "cmp-sides" },
+          side(`cps: ${stem}.pbp`, row.left),
+          side(`kernel proof: ${stem}.core.pbp`, row.right))];
+    },
+  });
+  const proofSide = () => el("div", { className: "proof-head" });
+  const proofHeads = { left: proofSide(), right: proofSide() };
   const proofsPanel = el("div", { className: "certify-panel certify-proofs", hidden: true },
-    proofs.left.element, proofs.right.element);
+    el("div", { className: "proof-heads" }, proofHeads.left, proofHeads.right), ...proofList.parts);
 
   root.append(toolbar, pipeline, certificate, viewBar, encodingsPanel, proofsPanel);
 
@@ -116,7 +140,8 @@ export function mount(root, host) {
     for (const [key, tab] of Object.entries(views)) tab.setAttribute("aria-selected", String(key === name));
     encodingsPanel.hidden = name !== "encodings";
     proofsPanel.hidden = name !== "proofs";
-    if (name === "proofs") renderProofs();
+    if (name === "proofs") compareProofFiles();
+    else if (encodings.statusText) host.setStatus(encodings.statusText);
   }
   for (const [key, tab] of Object.entries(views)) {
     tab.setAttribute("role", "tab");
@@ -219,84 +244,133 @@ export function mount(root, host) {
   stopButton.addEventListener("click", () => certification.stop());
   certification.onChange(renderCertification);
 
-  // ---- Encodings ----
-  let compared = null;     // compareOpb's result for the shown stem, or null
-  let rows = [];           // the rows shown, after the filters
-  let selected = null;
+  // ---- Comparisons (compare-worker.js) ----
   let worker = null;
-  let request = 0;
-  const list = createVirtualList({
-    body: listBody,
-    fetch: (start, count) => Promise.resolve({ total: rows.length, rows: rows.slice(start, start + count), generation: 0 }),
-    render: (row) => {
-      const item = el("div", { className: `row cmp-row ${row.status}${row === selected ? " selected" : ""}` },
-        el("span", { className: "cmp-label", textContent: row.label ?? "(unlabelled)", title: row.label ?? "" }),
-        el("span", { className: "cmp-status", textContent: STATUS_TEXT[row.status] }),
-        el("span", { className: "cmp-left", textContent: row.left.join(" ") }),
-        el("span", { className: "cmp-right", textContent: row.right.join(" ") }));
-      item.addEventListener("click", () => select(row));
-      return item;
-    },
-  });
-  function select(row) {
-    selected = selected === row ? null : row;
-    list.redraw();
-    detail.hidden = !selected;
-    if (!selected) return;
-    const side = (title, written, normal) => el("div", { className: "cmp-side" },
-      el("h4", { textContent: title }),
-      el("pre", { textContent: written.length ? written.join("\n") : "(none)" }),
-      el("div", { className: "muted", textContent: "normal form" }),
-      el("pre", { textContent: normal.length ? normal.join("\n") : "(none)" }));
-    detail.replaceChildren(
-      el("div", { className: "cmp-detail-head", textContent: `${selected.label ?? "(unlabelled)"}: ${STATUS_TEXT[selected.status]}` }),
-      el("div", { className: "cmp-sides" },
-        side(`cps: ${stem}.opb`, selected.left, selected.leftNormal),
-        side(`CakePB-CP: ${stem}.cake.opb`, selected.right, selected.rightNormal)));
-  }
-  function applyFilters() {
-    const query = filter.value.trim().toLowerCase();
-    const all = compared?.allRows ?? [];
-    rows = all.filter((row) => (!onlyDifferences.checked || row.status !== "same")
-      && (!query || (row.label ?? "").toLowerCase().includes(query)));
-    listBody.scrollTop = 0;
-    list.refresh();
-  }
-  onlyDifferences.addEventListener("change", applyFilters);
-  filter.addEventListener("input", applyFilters);
-
-  function encodingsMessageText(text) {
-    encodingsMessage.textContent = text;
-    encodingsMessage.hidden = !text;
-    for (const part of [summary, controls, header, listBody]) part.hidden = !!text;
-    detail.hidden = true;
-  }
-  async function compareEncodings() {
-    compared = null;
-    selected = null;
-    rows = [];
-    list.refresh();
-    if (!stem) return encodingsMessageText("");
-    const missing = [[`${stem}.opb`, "solve the model (Solve tab)"], [`${stem}.cake.opb`, "Certify writes it, or add one to the files panel"]]
-      .filter(([name]) => !has(name));
-    if (missing.length) {
-      return encodingsMessageText(`Comparing needs ${missing.map(([name, how]) => `${name} (${how})`).join(" and ")}.`);
-    }
-    encodingsMessageText(`Comparing ${stem}.opb with ${stem}.cake.opb…`);
-    const [left, right] = await Promise.all([host.getFile(`${stem}.opb`), host.getFile(`${stem}.cake.opb`)]);
-    if (!left || !right) return encodingsMessageText("The files are no longer in the files panel.");
-    const id = ++request;
+  let requests = 0;
+  const pending = new Map();
+  /** compare-worker.js's result for two files' texts: a Promise. */
+  function compareIn(kind, left, right, formula = null) {
     worker ??= new Worker(new URL("../compare-worker.js", import.meta.url), { type: "module" });
-    const shownStem = stem;
     worker.onmessage = ({ data }) => {
-      if (data.id !== request || shownStem !== stem) return;
-      if (data.error) return encodingsMessageText(`The comparison failed: ${data.error}`);
-      showComparison(data.result);
+      const done = pending.get(data.id);
+      pending.delete(data.id);
+      if (data.error) done?.reject(new Error(data.error));
+      else done?.resolve(data.result);
     };
-    worker.postMessage({ id, left: decoder.decode(left), right: decoder.decode(right) });
+    const id = ++requests;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      worker.postMessage({ id, kind, left: decoder.decode(left), right: decoder.decode(right), formula: formula && decoder.decode(formula) });
+    });
   }
-  function showComparison(result) {
-    encodingsMessageText("");
+  /**
+   * A comparison's rows in a virtual list, with a summary, filters and the
+   * selected row's detail: the Encodings and Proofs views.
+   *   headings: the columns' titles (label, status, left, right);
+   *   cells(row) -> [label, left, right] texts; search(row) -> the text the
+   *   filter matches; differs(row) -> whether "differences only" keeps it;
+   *   detail(row) -> elements; statusText: each status's text.
+   * -> { parts, summary, show(allRows), message(text), statusText }
+   */
+  function comparisonList({ headings, cells, search, differs, detail, statusText, filterPlaceholder }) {
+    const summary = el("div", { className: "cmp-summary" });
+    const onlyDifferences = el("input", { type: "checkbox" });
+    const filter = el("input", { type: "search", className: "pane-filter", placeholder: filterPlaceholder });
+    const controls = el("div", { className: "cmp-controls" },
+      el("label", {}, onlyDifferences, " differences only"), filter);
+    const header = el("div", { className: "row cmp-row cmp-header" },
+      ...["cmp-label", "cmp-status", "cmp-left", "cmp-right"].map((cls, k) => el("span", { className: cls, textContent: headings[k] })));
+    const body = el("div", { className: "cmp-list" });
+    const detailPanel = el("div", { className: "cmp-detail", hidden: true });
+    const messageEl = el("p", { className: "muted cmp-message", hidden: true });
+    let all = [];
+    let rows = [];
+    let selected = null;
+    const list = createVirtualList({
+      body,
+      fetch: (start, count) => Promise.resolve({ total: rows.length, rows: rows.slice(start, start + count), generation: 0 }),
+      render: (row) => {
+        const [label, left, right] = cells(row);
+        const item = el("div", { className: `row cmp-row ${row.status}${row === selected ? " selected" : ""}` },
+          el("span", { className: "cmp-label", textContent: label, title: label }),
+          el("span", { className: "cmp-status", textContent: statusText[row.status] }),
+          el("span", { className: "cmp-left", textContent: left }),
+          el("span", { className: "cmp-right", textContent: right }));
+        item.addEventListener("click", () => select(row));
+        return item;
+      },
+    });
+    function select(row) {
+      selected = selected === row ? null : row;
+      list.redraw();
+      detailPanel.hidden = !selected;
+      if (selected) detailPanel.replaceChildren(...detail(selected));
+    }
+    function applyFilters() {
+      const query = filter.value.trim().toLowerCase();
+      rows = all.filter((row) => (!onlyDifferences.checked || differs(row)) && (!query || search(row).toLowerCase().includes(query)));
+      body.scrollTop = 0;
+      list.refresh();
+    }
+    onlyDifferences.addEventListener("change", applyFilters);
+    filter.addEventListener("input", applyFilters);
+    const self = {
+      parts: [summary, controls, messageEl, header, body, detailPanel],
+      summary,
+      statusText: "",
+      /** Shows rows; "differences only" is on when there are any. */
+      show(allRows) {
+        self.message("");
+        all = allRows;
+        selected = null;
+        onlyDifferences.checked = all.some(differs);
+        applyFilters();
+      },
+      /** Shows text in place of the rows (none: the rows). */
+      message(text) {
+        messageEl.textContent = text;
+        messageEl.hidden = !text;
+        for (const part of [summary, controls, header, body]) part.hidden = !!text;
+        detailPanel.hidden = true;
+        if (text) {
+          all = rows = [];
+          selected = null;
+          list.refresh();
+        }
+      },
+    };
+    return self;
+  }
+  const countEl = (n, text, cls) => el("span", { className: `cmp-count ${cls}`, textContent: `${n.toLocaleString()} ${text}` });
+  /** The files a comparison needs that are missing, as a sentence, or "". */
+  function needs(files) {
+    const missing = files.filter(([name]) => !has(name));
+    return missing.length ? `Comparing needs ${missing.map(([name, how]) => `${name} (${how})`).join(" and ")}.` : "";
+  }
+
+  // ---- Encodings ----
+  let encodingsFor = null;
+  async function compareEncodings() {
+    const key = filesKey;
+    encodingsFor = key;
+    encodings.statusText = "";
+    if (!stem) return encodings.message("");
+    const missing = needs([[`${stem}.opb`, "solve the model (Solve tab)"], [`${stem}.cake.opb`, "Certify writes it, or add one to the files panel"]]);
+    if (missing) return encodings.message(missing);
+    encodings.message(`Comparing ${stem}.opb with ${stem}.cake.opb…`);
+    const [left, right] = await Promise.all([host.getFile(`${stem}.opb`), host.getFile(`${stem}.cake.opb`)]);
+    if (encodingsFor !== key) return;
+    if (!left || !right) return encodings.message("The files are no longer in the files panel.");
+    let result;
+    try {
+      result = await compareIn("opb", left, right);
+    } catch (e) {
+      if (encodingsFor === key) encodings.message(`The comparison failed: ${e.message}`);
+      return;
+    }
+    if (encodingsFor === key) showEncodings(result);
+  }
+  function showEncodings(result) {
     const special = [];
     for (const [label, part] of [["objective", result.objective], ["preserved", result.preserved]]) {
       if (part.status === "none") continue;
@@ -305,49 +379,87 @@ export function mount(root, host) {
         leftNormal: part.leftNormal ? [part.leftNormal] : [], rightNormal: part.rightNormal ? [part.rightNormal] : [],
       });
     }
-    compared = { ...result, allRows: [...special, ...result.rows] };
     const c = result.counts;
     const differing = c.differs + c["only-left"] + c["only-right"];
-    const part = (n, text, cls) => el("span", { className: `cmp-count ${cls}`, textContent: `${n.toLocaleString()} ${text}` });
     const unreadable = result.unreadable.left.length + result.unreadable.right.length;
-    summary.replaceChildren(
+    encodings.show([...special, ...result.rows]);
+    encodings.summary.replaceChildren(
       el("strong", { textContent: differing ? "The constraints differ" : "The constraints match" }),
-      part(c.same, "same", "same"), part(c.differs, "differ", "differs"),
-      part(c["only-left"], "only in cps", "only-left"), part(c["only-right"], "only in CakePB-CP", "only-right"),
+      countEl(c.same, "same", "same"), countEl(c.differs, "differ", "differs"),
+      countEl(c["only-left"], "only in cps", "only-left"), countEl(c["only-right"], "only in CakePB-CP", "only-right"),
       ...special.map((row) => el("span", { className: `cmp-count ${row.status}`, textContent: `${row.label.slice(1, -1)}: ${STATUS_TEXT[row.status]}` })),
       ...(unreadable ? [el("span", { className: "cmp-count differs", textContent: `${unreadable} unreadable statements` })] : []),
       el("span", { className: "muted", textContent: "compared in normal form (compare/opb.js), until OPBDiff" }));
-    onlyDifferences.checked = differing > 0 || special.some((row) => row.status !== "same");
-    applyFilters();
-    host.setStatus(`${stem}: ${differing ? `${differing.toLocaleString()} constraints differ` : "the constraints match"}`);
+    encodings.statusText = `${stem}: ${differing ? `${differing.toLocaleString()} constraints differ` : "the constraints match"}`;
+    if (view === "encodings") host.setStatus(encodings.statusText);
   }
 
   // ---- Proofs ----
   let proofsFor = null;
-  async function renderProofs() {
+  async function compareProofFiles() {
     const key = filesKey;
-    if (!stem || proofsFor === key) return;
+    if (proofsFor === key) {
+      if (proofList.statusText) host.setStatus(proofList.statusText);
+      return;
+    }
     proofsFor = key;
-    for (const [side, name, what] of [[proofs.left, `${stem}.pbp`, "cps's proof"], [proofs.right, `${stem}.core.pbp`, "the kernel proof (VeriPB elaborates cps's proof against CakePB-CP's encoding; Certify writes it)"]]) {
-      side.lines.length = 0;
-      const data = has(name) ? await host.getFile(name) : null;
-      if (proofsFor !== key) return;
-      if (!data) {
-        side.head.replaceChildren(el("h4", { textContent: name }), el("p", { className: "muted", textContent: `Not in the files panel: ${what}.` }));
-        side.list?.update();
-        continue;
+    proofList.statusText = "";
+    for (const side of Object.values(proofHeads)) side.replaceChildren();
+    if (!stem) return proofList.message("");
+    const files = [[`${stem}.pbp`, "cps's proof", proofHeads.left], [`${stem}.core.pbp`, "the kernel proof", proofHeads.right]];
+    const data = await Promise.all(files.map(([name]) => (has(name) ? host.getFile(name) : null)));
+    // CakePB-CP's encoding, for the IDs the kernel proof names constraints by.
+    const encoding = has(`${stem}.cake.opb`) ? await host.getFile(`${stem}.cake.opb`) : null;
+    if (proofsFor !== key) return;
+    files.forEach(([name, what, head], k) => {
+      if (!data[k]) {
+        head.replaceChildren(el("h4", { textContent: name }), el("p", { className: "muted", textContent: `Not in the files panel: ${what}.` }));
+        return;
       }
-      side.lines.push(...decoder.decode(data).split("\n"));
-      if (side.lines.at(-1) === "") side.lines.pop();
-      const stats = proofStats(side.lines);
-      side.head.replaceChildren(
-        el("h4", { textContent: `${name}: ${what.split(" (")[0]}` }),
-        el("div", { className: "muted", textContent: `${side.lines.length.toLocaleString()} lines, ${bytes(data.byteLength)}` }),
+      const lines = decoder.decode(data[k]).split("\n");
+      if (lines.at(-1) === "") lines.pop();
+      const stats = proofStats(lines);
+      head.replaceChildren(
+        el("h4", { textContent: `${name}: ${what}` }),
+        el("div", { className: "muted", textContent: `${lines.length.toLocaleString()} lines, ${bytes(data[k].byteLength)}` }),
         el("div", { className: "proof-rules", textContent: stats.rules.slice(0, 8).map(([r, n]) => `${r} ${n.toLocaleString()}`).join(" · ") }),
         ...(stats.conclusion ? [el("div", { className: "proof-conclusion", textContent: stats.conclusion })] : []));
-      side.list ??= createLineList(side.body, side.lines);
-      side.list.update();
+    });
+    const missing = needs([[`${stem}.pbp`, "solve the model (Solve tab)"], [`${stem}.core.pbp`, "Certify writes it (VeriPB elaborates cps's proof against CakePB-CP's encoding), or add one to the files panel"]]);
+    if (missing) return proofList.message(missing);
+    proofList.message(`Comparing ${stem}.pbp with ${stem}.core.pbp step by step…`);
+    let result;
+    try {
+      result = await compareIn("pbp", data[0], data[1], encoding);
+    } catch (e) {
+      if (proofsFor === key) proofList.message(`The comparison failed: ${e.message}`);
+      return;
     }
+    if (proofsFor === key) showProofs(result, !!encoding);
+  }
+  function showProofs(result, encoding) {
+    const c = result.counts;
+    const differing = c.differs + c["only-left"] + c["only-right"];
+    // Where the kernel proof stops, if cps's proof goes on after it (the
+    // elaboration stopped there).
+    let last = result.rows.length;
+    while (last > 0 && result.rows[last - 1].status === "only-left") last -= 1;
+    const stops = last < result.rows.length && last > 0 ? result.rows[last - 1].left?.line : null;
+    proofList.show(result.rows);
+    proofList.summary.replaceChildren(
+      el("strong", { textContent: differing ? "The steps differ" : "The steps line up" }),
+      countEl(c.same, "same", "same"), ...(c.rewritten ? [countEl(c.rewritten, "rewritten", "rewritten")] : []),
+      ...(c.paired ? [countEl(c.paired, "same rule", "paired")] : []), countEl(c.differs, "differ", "differs"),
+      countEl(c["only-left"], "only in cps", "only-left"), countEl(c["only-right"], "only in the kernel proof", "only-right"),
+      ...(stops ? [el("span", { className: "cmp-count differs", textContent: `the kernel proof stops after cps's line ${stops.toLocaleString()}` })] : []),
+      el("span", {
+        className: "muted",
+        textContent: encoding
+          ? "paired in order by rule (compare/pbp.js). same: the same constraint, solution, conclusion, or constraints named (cps's labels as the kernel proof's IDs) · rewritten: the same constraint, another rule"
+          : `paired in order by rule (compare/pbp.js). same: the same constraint, solution or conclusion · rewritten: the same constraint, another rule · same rule: pol, del, …, not compared: naming cps's labels by the kernel proof's IDs needs ${stem}.cake.opb`,
+      }));
+    proofList.statusText = `${stem}: ${differing ? `${differing.toLocaleString()} proof steps differ` : "the proof steps line up"}`;
+    if (view === "proofs") host.setStatus(proofList.statusText);
   }
 
   // ---- Changes ----
@@ -361,7 +473,7 @@ export function mount(root, host) {
     if (changed) {
       proofsFor = null;
       compareEncodings();
-      if (view === "proofs") renderProofs();
+      if (view === "proofs") compareProofFiles();
     }
   }
 

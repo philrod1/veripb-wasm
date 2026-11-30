@@ -1,14 +1,20 @@
-// Module worker for the Certify tab's comparison of two OPB encodings
-// (compare/opb.js), so a large encoding does not hold up the page.
+// Module worker for the Certify tab's comparisons, so large files do not hold
+// up the page: two OPB encodings (compare/opb.js) or a proof and its
+// elaboration (compare/pbp.js).
 //
-// Page -> worker: {id, left, right}  two OPB texts
-// Worker -> page: {id, result}  compareOpb's result | {id, error}
+// Page -> worker: {id, kind, left, right, formula}  kind "opb" or "pbp"; two
+//   texts; formula (pbp): the encoding the kernel proof was elaborated
+//   against, or null
+// Worker -> page: {id, result}  compareOpb's or compareProofs's result | {id, error}
 
 import { compareOpb } from "./compare/opb.js";
+import { compareProofs } from "./compare/pbp.js";
 
-onmessage = ({ data: { id, left, right } }) => {
+const compare = { opb: compareOpb, pbp: compareProofs };
+
+onmessage = ({ data: { id, kind, left, right, formula = null } }) => {
   try {
-    postMessage({ id, result: compareOpb(left, right) });
+    postMessage({ id, result: compare[kind](left, right, { formula }) });
   } catch (e) {
     postMessage({ id, error: e.message ?? String(e) });
   }
