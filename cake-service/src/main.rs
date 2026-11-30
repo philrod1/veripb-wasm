@@ -97,14 +97,26 @@ async fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let sandbox = if options.sandbox { Sandbox::Bwrap(options.bwrap.clone()) } else { Sandbox::None };
+    let bwrap = |disable_userns| Sandbox::Bwrap { bwrap: options.bwrap.clone(), disable_userns };
+    let sandbox = if options.sandbox { bwrap(true) } else { Sandbox::None };
     if !options.sandbox {
         eprintln!("cake-service: --no-sandbox: cake_pb_cp runs unconfined; for development only");
     }
     let binary = std::path::absolute(options.cake.unwrap()).expect("absolute path");
-    let cake = Cake::new(binary, sandbox, options.limits.clone());
+    let mut cake = Cake::new(binary.clone(), sandbox, options.limits.clone());
     let place = if options.sandbox { " in the sandbox" } else { "" };
-    let version = match read_version(&cake).await {
+    let mut version = read_version(&cake).await;
+    // Where /proc/sys is read-only (a container), bubblewrap cannot apply
+    // --disable-userns; the rest of the sandbox stands, so run without it.
+    if options.sandbox && version.as_ref().is_err_and(|e| e.contains("max_user_namespaces")) {
+        eprintln!(
+            "cake-service: bubblewrap cannot apply --disable-userns here (/proc/sys is read-only, as in a \
+             container); cake_pb_cp runs in the sandbox without it"
+        );
+        cake = Cake::new(binary, bwrap(false), options.limits.clone());
+        version = read_version(&cake).await;
+    }
+    let version = match version {
         Ok(version) => version,
         Err(e) => {
             eprintln!("cake-service: cake_pb_cp did not run{place}: {e}");

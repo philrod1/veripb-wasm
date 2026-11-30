@@ -31,6 +31,13 @@ case "$name" in
 esac
 sub="$root/upstream/$name"
 
+# The checks (and compare.sh) run the page's code in Node.js: without it
+# there is nothing to test, so stop before anything moves.
+if ! command -v node > /dev/null; then
+    echo "node not found: the checks need Node.js (https://nodejs.org), on a development machine, not a server" >&2
+    exit 1
+fi
+
 if [ -n "$(git -C "$sub" status --porcelain)" ]; then
     echo "upstream/$name has local changes: commit or discard them first" >&2
     exit 1
