@@ -13,8 +13,9 @@
 #      user namespaces, installs and loads cake-service/apparmor/cake-service-bwrap,
 #      which lets only that copy of bubblewrap create them.
 #   4. Checks that cake_pb_cp runs in the sandbox (cake-service --self-test).
-#   5. Installs and (re)starts the systemd unit cake-service.service, which
-#      listens on 127.0.0.1:8090, and runs scripts/check-cake.sh against it.
+#   5. Creates the system user cake-service if absent, installs and
+#      (re)starts the systemd unit cake-service.service, which listens on
+#      127.0.0.1:8090 as that user, and runs scripts/check-cake.sh against it.
 #   6. Installs the nginx rate-limit zones (/etc/nginx/conf.d/cake-service.conf)
 #      and the /api/cake/ locations (/etc/nginx/snippets/cake-service.conf),
 #      with body limits from the service's model and proof limits. If a site
@@ -98,7 +99,10 @@ if ! "$opt/cake-service" --cake "$opt/cake_pb_cp" --bwrap "$opt/bwrap" $service_
     exit 1
 fi
 
-# Step 5.
+# Step 5: the service's own unprivileged user, with no home and no shell.
+if ! id cake-service > /dev/null 2>&1; then
+    sudo useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin cake-service
+fi
 unit=/etc/systemd/system/cake-service.service
 sed "s|--cake $opt/cake_pb_cp|& --bwrap $opt/bwrap|" "$root/cake-service/cake-service.service" \
     | sudo tee "$unit" > /dev/null
