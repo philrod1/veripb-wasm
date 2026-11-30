@@ -1,4 +1,4 @@
-// Module worker for the Solver tab's editor: runs pkg/cps.wasm to check the
+// Module worker for the Solve tab's editor: runs pkg/cps.wasm to check the
 // model (`cps --check --json`) and to list the constraint kinds a model can
 // use (`cps --constraints --json`), each in a filesystem of its own.
 // Separate from solver-worker.js, so a long solve does not hold them up.

@@ -408,7 +408,7 @@ aside input[type=file] { display: none; }
 .explain-body { margin: 0; padding: 0.6rem 0.9rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .explain-body .error { color: var(--error); }
 
-/* Solver tab (modes/solver.js) */
+/* Solve tab (modes/solver.js) */
 .solver-bar, .solver-actions {
   display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; padding: 0.4rem 0.75rem;
   background: var(--panel); border-bottom: 1px solid var(--border);
@@ -477,6 +477,84 @@ aside input[type=file] { display: none; }
 .certificate.failed .cert-verdict { color: var(--error); }
 .cert-detail { color: var(--muted); font-size: 0.85em; margin-top: 0.2rem; word-break: break-word; }
 .cert-output { margin: 0.4rem 0 0; max-height: 16rem; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 0.85em; }
+/* The Verify tab's Extras: certification in one line, and a link to Certify. */
+.cert-status { margin: 0 0 0.3rem; }
+.cert-status.verified { color: var(--ok); }
+.cert-status.failed { color: var(--error); }
+.cert-status.stale, .cert-status.none, .cert-status.running { color: var(--muted); }
+.link-button { font: inherit; color: var(--accent); background: none; border: none; padding: 0; cursor: pointer; text-decoration: underline; }
+
+/* Certify tab (modes/certify.js) */
+.mode-tab.certify { display: flex; flex-direction: column; min-height: 0; }
+.certify-bar {
+  display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; padding: 0.4rem 0.75rem;
+  background: var(--panel); border-bottom: 1px solid var(--border);
+}
+.certify-bar button, .certify-bar select {
+  font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 4px;
+  padding: 0.1rem 0.5rem; cursor: pointer;
+}
+.certify-bar button.primary:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.certify-bar button:disabled, .certify-bar select:disabled { cursor: default; opacity: 0.5; }
+.certify-bar button[hidden] { display: none; }
+.certify-label { color: var(--muted); }
+.certify-label select { color: var(--fg); max-width: 16rem; }
+.certify-note { color: var(--muted); flex: 1; min-width: 0; }
+.certify-provenance { color: var(--muted); font-size: 0.9em; margin-left: auto; }
+.certify-pipeline { display: flex; flex-direction: column; gap: 0.3rem; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--border); }
+.certify-pipeline p { margin: 0; }
+.pipe-row { display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; }
+.pipe-name { color: var(--muted); width: 4.5rem; flex: none; }
+.pipe-arrow { color: var(--muted); }
+.pipe-file { padding: 0 0.35rem; border: 1px solid var(--border); border-radius: 3px; }
+.pipe-file.missing { color: var(--muted); border-style: dashed; }
+.pipe-step, .pipe-verdict { padding: 0 0.4rem; border-radius: 10px; border: 1px solid var(--border); color: var(--muted); }
+.pipe-step.done, .pipe-verdict.done { color: var(--ok); border-color: var(--ok); }
+.pipe-step.running { color: var(--accent); border-color: var(--accent); }
+.pipe-step.failed, .pipe-verdict.failed { color: var(--error); border-color: var(--error); }
+.pipe-step.stale, .pipe-verdict.stale { opacity: 0.55; color: var(--ok); border-color: var(--ok); }
+.certify-certificate { padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--border); max-height: 30%; overflow: auto; }
+.certify-certificate[hidden] { display: none; }
+.certify-views { display: flex; gap: 0.25rem; padding: 0.3rem 0.6rem 0; border-bottom: 1px solid var(--border); background: var(--panel); }
+.certify-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.certify-panel[hidden] { display: none; }
+.cmp-summary { display: flex; flex-wrap: wrap; gap: 0.4rem 0.9rem; align-items: baseline; padding: 0.4rem 0.75rem 0; }
+.cmp-count.same { color: var(--ok); }
+.cmp-count.differs { color: var(--error); }
+.cmp-count.only-left, .cmp-count.only-right { color: var(--label); }
+.cmp-controls { display: flex; align-items: center; gap: 0.75rem; padding: 0.3rem 0.75rem; }
+.cmp-controls .pane-filter { margin-left: 0; }
+.cmp-message { padding: 0.5rem 0.75rem; margin: 0; }
+.cmp-row { display: grid; grid-template-columns: minmax(8rem, 1.2fr) 7.5rem minmax(0, 2fr) minmax(0, 2fr); gap: 0.75rem; padding: 0 0.75rem; white-space: pre; cursor: pointer; }
+.cmp-row > span { overflow: hidden; text-overflow: ellipsis; }
+.cmp-header { color: var(--muted); cursor: default; border-bottom: 1px solid var(--border); }
+.cmp-row.same .cmp-status { color: var(--ok); }
+.cmp-row.differs .cmp-status { color: var(--error); }
+.cmp-row.only-left .cmp-status, .cmp-row.only-right .cmp-status { color: var(--label); }
+.cmp-row.selected { background: var(--panel); outline: 1px solid var(--accent); outline-offset: -1px; }
+.cmp-row:hover:not(.cmp-header) { background: var(--panel); }
+.cmp-list { flex: 1; min-height: 0; overflow: auto; position: relative; }
+.cmp-detail { border-top: 1px solid var(--border); padding: 0.4rem 0.75rem; max-height: 40%; overflow: auto; }
+.cmp-detail[hidden] { display: none; }
+.cmp-detail-head { font-weight: 600; margin-bottom: 0.3rem; }
+.cmp-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+.cmp-side h4 { margin: 0 0 0.2rem; font-size: 0.9em; color: var(--muted); }
+.cmp-side pre { margin: 0 0 0.3rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.certify-proofs { flex-direction: row; }
+.proof-side { flex: 1; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); }
+.proof-side:last-child { border-right: none; }
+.proof-head { padding: 0.4rem 0.75rem; border-bottom: 1px solid var(--border); }
+.proof-head h4 { margin: 0 0 0.15rem; }
+.proof-head p { margin: 0; }
+.proof-rules { color: var(--muted); font-size: 0.9em; }
+.proof-conclusion { font-size: 0.9em; }
+.proof-body { flex: 1; min-height: 0; overflow: auto; position: relative; }
+@media (max-width: 700px) {
+  .cmp-row { grid-template-columns: minmax(6rem, 1fr) 6rem minmax(0, 1fr); }
+  .cmp-row .cmp-right { display: none; }
+  .cmp-sides { grid-template-columns: 1fr; }
+  .certify-proofs { flex-direction: column; }
+}
 .solver-output { flex: 1; min-height: 0; overflow: auto; padding: 0.25rem 0; position: relative; overscroll-behavior-x: none; }
 @media (max-width: 700px) {
   .solver-main { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
@@ -484,7 +562,7 @@ aside input[type=file] { display: none; }
   .solver-hint { display: none; }
 }
 
-/* Solver tab: diagnostics, bracket matching and completion (modes/scp-editor.js) */
+/* Solve tab: diagnostics, bracket matching and completion (modes/scp-editor.js) */
 .scp-err { text-decoration: underline wavy var(--error); text-decoration-skip-ink: none; text-underline-offset: 3px; }
 .scp-match { background: color-mix(in srgb, var(--accent) 28%, transparent); border-radius: 2px; }
 .solver-gutter .err { color: var(--error); font-weight: 600; }

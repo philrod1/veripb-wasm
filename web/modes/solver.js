@@ -1,13 +1,14 @@
-// Solver tab: edit a constraint model (`.scp`), solve it with cp-solver's
+// Solve tab: edit a constraint model (`.scp`), solve it with cp-solver's
 // CLI (`cps`, in solver-worker.js), and hand the OPB and proof it writes to
-// the Verify tab (where Certify checks them with CakePB-CP).
+// the Verify tab, or to the Certify tab, which checks them with CakePB-CP.
 //
 // mount(root, host) -> instance
 //   host: { setStatus(text), files() -> [{name, size}], getFile(name) -> Promise<Uint8Array|null>,
-//           putFile(name, bytes), download(name, bytes), verify(stem) }
-//     files: the files panel's; verify(stem): load stem.opb and stem.pbp in the REPL.
+//           putFile(name, bytes), download(name, bytes), verify(stem), certify(stem) }
+//     files: the files panel's; verify(stem): load stem.opb and stem.pbp in the REPL;
+//     certify(stem): show the Certify tab on stem.
 //   instance: { open(name), filesChanged(), note(text), focus(), dirty() -> bool,
-//               solvedModel(stem) -> Uint8Array|null }
+//               solvedModel(stem) -> Uint8Array|null, solvedStem() -> stem|null }
 //     open(name): edit model `name` from the files panel; filesChanged():
 //     the files panel's list has changed; solvedModel(stem): the model text
 //     the last solve wrote <stem>.opb and <stem>.pbp for, if it was <stem>.
@@ -102,10 +103,11 @@ export function mount(root, host) {
   stopButton.hidden = true;
   const verifyButton = button("Verify ▸", "Load the OPB and proof the solver wrote into the REPL (Verify tab)");
   verifyButton.classList.add("primary");
+  const certifyButton = button("Certify ▸", "Open the Certify tab on the OPB and proof the solver wrote");
   const message = el("span", { className: "solver-message" });
   message.setAttribute("aria-live", "polite");
   const actions = el("div", { className: "solver-actions" },
-    solveButton, stopButton, verifyButton, message);
+    solveButton, stopButton, verifyButton, certifyButton, message);
 
   root.append(bar, main, actions);
 
@@ -142,6 +144,10 @@ export function mount(root, host) {
     verifyButton.title = !solved ? "Solve the model first: Verify loads the OPB and proof it writes"
       : !current ? "The model has changed since it was solved: solve it again first"
       : `Load ${solved.stem}.opb and ${solved.stem}.pbp into the REPL (Verify tab)`;
+    certifyButton.disabled = verifyButton.disabled;
+    certifyButton.title = !solved ? "Solve the model first: Certify checks the proof it writes with CakePB-CP"
+      : !current ? "The model has changed since it was solved: solve it again first"
+      : `Certify ${solved.stem}.pbp with CakePB-CP and compare its encoding with ${solved.stem}.opb (Certify tab)`;
   }
   function setModel(newName, text, { isNamed = true } = {}) {
     name = newName;
@@ -367,6 +373,9 @@ export function mount(root, host) {
   verifyButton.addEventListener("click", () => {
     if (solved && solved.text === editor.value) host.verify(solved.stem);
   });
+  certifyButton.addEventListener("click", () => {
+    if (solved && solved.text === editor.value) host.certify(solved.stem);
+  });
   filter.addEventListener("input", () => list?.setFilter(filter.value));
 
   function note(text) {
@@ -383,5 +392,6 @@ export function mount(root, host) {
     focus: () => editor.focus(),
     dirty,
     solvedModel: (stem) => (solved?.stem === stem ? new TextEncoder().encode(solved.text) : null),
+    solvedStem: () => solved?.stem ?? null,
   };
 }

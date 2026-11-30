@@ -187,7 +187,6 @@ check("buttons: and it goes into history", (await page.press(".plain-in", "Arrow
 await page.fill(".plain-in", "");
 
 // Debug: the bar swaps to Step, Back, Continue and Done.
-// The REPL command buttons shown (Certify, after them, is checked below).
 const shownButtons = () => page.$$eval(".cmd-bar .cmd[data-command]", (b) => b.filter((x) => !x.hidden).map((x) => x.textContent).join(","));
 check("buttons: the pbp> set", (await shownButtons()) === "Verify,Check,Undo,Debug", await shownButtons());
 const ticks = () => page.$$eval(".pane-proof .row:not(.preamble) .status", (s) => s.map((x) => x.textContent).join(""));
@@ -595,9 +594,9 @@ check("crash: Restart brings the prompt back", await ready());
 await command(":instance two-of-three");
 check("crash: and a new session loads", await until(async () => (await page.textContent(".pane-proof .pane-title-text")).startsWith("Proof (4)")));
 
-// ---- Solver tab ----
+// ---- Solve tab ----
 const tab = (label) => page.locator("#tabs button", { hasText: label });
-await tab("Solver").click();
+await tab("Solve").click();
 check("solver: tab shown, Verify hidden", await page.isVisible(".solver-editor") && !(await page.isVisible(".pane-proof")));
 await page.selectOption(".solver-examples", "nqueens_8.scp");
 check("solver: example opened", await until(async () => (await page.textContent(".solver-name")) === "nqueens_8.scp"),
@@ -622,7 +621,7 @@ await command(":verify");
 check("solver: :verify checks every line", /Verified \d+ line\(s\)\./.test(await page.textContent(".plain-out")));
 await command(":check");
 check("solver: the proof checks", await until(async () => /s VERIFIED COMPLETE ENUMERATION OF 92 SOLUTIONS/.test(await page.textContent(".plain-out"))));
-await tab("Solver").click();
+await tab("Solve").click();
 check("solver: the model is kept across tabs", (await page.inputValue(".solver-editor")).includes("all_different"));
 await page.focus(".solver-editor");
 await page.keyboard.press("End");
@@ -691,49 +690,78 @@ await command(":verify");
 await command(":check");
 check("solver: the optimum's proof checks", await until(async () => (await page.textContent(".plain-out")).includes("s VERIFIED BOUNDS 2 <= obj <= 2")));
 
-// Certify (Verify tab, after Debug): the CakePB-CP chain for the loaded
-// formula's model and proof, when the server has the CakePB-CP service; its
-// progress and certificate are in the Extras tab.
+// Three tabs: Solve | Verify | Certify. The Certify tab certifies a stem's
+// proof with CakePB-CP (when the server has the service) and compares
+// CakePB-CP's encoding and kernel proof with cps's; Verify's Extras shows
+// the certification in one line, with a link to the Certify tab.
+check("tabs: Solve, Verify, Certify", (await page.$$eval("#tabs button", (b) => b.map((x) => x.textContent))).join() === "Solve,Verify,Certify");
+check("certify: no Certify command in the Verify tab", (await page.$$(".cmd-bar .cmd:has-text('Certify')")).length === 0);
 const service = await page.evaluate(() => fetch("api/cake/version").then((r) => r.ok).catch(() => false));
-const certifyButton = ".cmd-bar .cmd:has-text('Certify')";
-const certification = ".tab-extras .extra-certification";
-check("certify: not in the Solver tab", (await page.$$(".solver-actions button:has-text('Certify')")).length === 0);
+const certifyButton = ".certify-bar button:has-text('Certify')";
+const certifyText = (selector) => page.textContent(`.mode-certify ${selector}`, { timeout: 1000 }).catch(() => "");
+await tab("Solve").click();
+await page.click(".solver-actions button:has-text('Certify')");
+check("certify: Certify ▸ opens the Certify tab", await until(() => page.isVisible(".certify-bar")));
+check("certify: on the solved stem", (await page.inputValue(".certify-stem")) === "nqueens_8", await page.inputValue(".certify-stem"));
 if (!service) {
-  check("certify: hidden without the CakePB-CP service", await page.isHidden(certifyButton));
+  check("certify: no Certify button without the CakePB-CP service", await page.isHidden(certifyButton));
+  check("certify: and the tab says why", (await certifyText(".certify-note")).includes("not available"), await certifyText(".certify-note"));
+  check("certify: comparing needs CakePB-CP's encoding", await until(async () => (await certifyText(".cmp-message")).includes("nqueens_8.cake.opb")),
+    await certifyText(".cmp-message"));
+  // A CakePB-CP encoding added to the files panel is compared all the same.
+  await dropFiles([["nqueens_8.cake.opb", "@c[mx][0le] 1 x >= 1 ;\n"]]);
+  check("certify: an added encoding is compared", await until(async () => (await certifyText(".cmp-summary")).includes("The constraints differ")),
+    await certifyText(".cmp-summary"));
+  check("certify: its rows listed", await until(async () => (await certifyText(".cmp-list")).includes("only cps")));
 } else {
-  const shown = () => page.$$eval(".cmd-bar .cmd", (b) => b.filter((x) => !x.hidden).map((x) => x.textContent).join(","));
-  check("certify: after Debug", await until(async () => (await shown()) === "Verify,Check,Undo,Debug,Certify"), await shown());
-  check("certify: enabled for the solved model", await until(() => page.isEnabled(certifyButton)));
+  check("certify: Certify enabled for the solved model", await until(() => page.isEnabled(certifyButton)));
   await page.click(certifyButton);
-  check("certify: opens the Extras tab", await page.isVisible(certification));
-  const verdict = () => page.textContent(`${certification} .cert-verdict`, { timeout: 1000 }).catch(() => "");
+  const verdict = () => certifyText(".certify-certificate .cert-verdict");
   check("certify: CakePB-CP verifies the optimum", await until(async () => (await verdict()) === "s VERIFIED BOUNDS 2 <= OBJ <= 2", 30000),
     await verdict());
-  const certificate = await page.textContent(certification);
-  check("certify: the certificate says what was checked", ["as solved in the Solver tab", "nqueens_8.core.pbp", "sha256", "CakeML"]
+  const certificate = await certifyText(".certify-certificate");
+  check("certify: the certificate says what was checked", ["as solved in the Solve tab", "nqueens_8.core.pbp", "sha256", "CakeML"]
     .every((text) => certificate.includes(text)), certificate);
+  check("certify: the pipeline shows the verdict", await until(async () => !!(await page.$(".mode-certify .pipe-verdict.done"))));
   check("certify: the encoding and kernel proof added to the files", await until(async () => {
     const names = await fileNames();
     return names.includes("nqueens_8.cake.opb") && names.includes("nqueens_8.core.pbp");
   }));
+  check("certify: the constraints match", await until(async () => (await certifyText(".cmp-summary")).includes("The constraints match")),
+    await certifyText(".cmp-summary"));
+  await page.click(".certify-views .tab:has-text('Proofs')");
+  check("certify: the proofs side by side", await until(async () => {
+    const text = await certifyText(".certify-proofs");
+    return text.includes("nqueens_8.pbp") && text.includes("nqueens_8.core.pbp") && text.includes(" lines");
+  }), (await certifyText(".certify-proofs")).slice(0, 200));
+  await page.click(".certify-views .tab:has-text('Encodings')");
+  // Verify's Extras: the certification in one line, with a link.
+  await tab("Verify").click();
+  await page.click('.tab:has-text("Extras")');
+  const status = () => page.textContent(".tab-extras .cert-status", { timeout: 1000 }).catch(() => "");
+  check("certify: Extras shows the certification", await until(async () => (await status()).startsWith("Certified: s VERIFIED BOUNDS")), await status());
   // Solving another model as nqueens_8 rewrites the proof: the certificate is stale.
-  await tab("Solver").click();
+  await tab("Solve").click();
   await page.fill(".solver-editor", "( (version 1)\n  (variables (x 0 1))\n  (constraints (c not_equals x x))\n  (prob_type enumerate) )\n");
   await page.click(".solver-actions button:has-text('Solve')");
   check("certify: an unsatisfiable model", await until(async () => (await resultTitle()).startsWith("Result: 0 solutions")
     || (await resultTitle()).startsWith("Result: UNSATISFIABLE")), await resultTitle());
   await page.click(".solver-actions button:has-text('Verify')");
   await ready();
-  check("certify: a new proof makes the certificate stale", await until(async () => !!(await page.$(`${certification} .certificate.stale`))));
+  check("certify: Extras shows it stale", await until(async () => (await status()).startsWith("Stale")), await status());
+  await page.click(".tab-extras .link-button");
+  check("certify: the link opens the Certify tab on the stem", await until(() => page.isVisible(".certify-bar"))
+    && (await page.inputValue(".certify-stem")) === "nqueens_8");
+  check("certify: the certificate is stale there too", await until(async () => !!(await page.$(".mode-certify .certificate.stale"))));
   await page.click(certifyButton);
   check("certify: CakePB-CP verifies it", await until(async () => (await verdict()) === "s VERIFIED UNSATISFIABLE", 30000), await verdict());
-  check("certify: the new certificate is current", !(await page.$(`${certification} .certificate.stale`)));
-  // A formula without a model: Certify says what it needs.
-  await command(":load clique.opb");
+  check("certify: the new certificate is current", !(await page.$(".mode-certify .certificate.stale")));
+  // A stem without a model: Certify says what it needs.
+  await page.selectOption(".certify-stem", "clique");
   check("certify: disabled without the model", await until(() => page.isDisabled(certifyButton))
     && (await page.getAttribute(certifyButton, "title")).includes("clique.scp"), await page.getAttribute(certifyButton, "title"));
-  check("certify: Extras says why", await until(async () => (await page.textContent(certification)).includes("Not certified. Certify needs clique.scp (the model) and clique.pbp (the proof)")),
-    await page.textContent(certification));
+  check("certify: and says why", (await certifyText(".certify-note")).includes("Certify needs clique.scp (the model) and clique.pbp (the proof)"),
+    await certifyText(".certify-note"));
 }
 
 check("no page errors", errors.length === 0, errors.join(" | "));

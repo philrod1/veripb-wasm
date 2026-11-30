@@ -1,4 +1,4 @@
-// Syntax helpers for the Solver tab: `.scp` models and cps's output.
+// Syntax helpers for the Solve tab: `.scp` models and cps's output.
 //
 // Tokens are as cp-solver's reader splits them (crates/lang/src/sexpr.rs):
 // "(", ")" and atoms, runs of anything else up to whitespace or a

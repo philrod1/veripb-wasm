@@ -1,4 +1,4 @@
-// The Solver tab's model editor: a textarea with line numbers, highlighting
+// The Solve tab's model editor: a textarea with line numbers, highlighting
 // (modes/scp-syntax.js), live diagnostics from cp-solver's checker
 // (check-worker.js), bracket matching, auto-closed brackets, completion of
 // variable names and constraint kinds, and the signature of the constraint

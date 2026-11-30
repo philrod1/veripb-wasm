@@ -1,4 +1,4 @@
-// Module worker for the Solver tab's Certify: the CakePB-CP chain for a
+// Module worker for the Solve tab's Certify: the CakePB-CP chain for a
 // model and the proof cp-solver wrote for it.
 //   1. encode: the CakePB-CP service (cake-service, `POST api/cake/encode`)
 //      returns CakePB-CP's own OPB for the model;

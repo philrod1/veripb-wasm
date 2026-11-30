@@ -1,4 +1,4 @@
-// Module worker for the Solver tab: runs cp-solver's CLI (pkg/cps.wasm) on a
+// Module worker for the Solve tab: runs cp-solver's CLI (pkg/cps.wasm) on a
 // model, in a filesystem of its own, and hands back what it printed and the
 // OPB and proof files it wrote. Stopping a solve is terminating the worker.
 //
