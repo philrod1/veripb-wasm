@@ -542,9 +542,34 @@ Certify tab (`modes/certify.js`), for one stem at a time:
   `.cake.opb` or `.core.pbp` in the files panel; it follows the formula
   loaded in Verify and the last solve, and Certify ▸ (Solve and Verify) and
   "Open in Certify" (Verify's Extras) set it.
-- **Pipeline:** the stem's files, present or missing, and each step's state:
-  cps writes `<stem>.opb` and `<stem>.pbp` (Solve); then Certify's steps
-  and the verdict.
+- **Pipeline:** the stem's files, present or missing, and each step's
+  state, on four lines: each encoding, and under it the proof checked
+  against it.
+
+  ```
+  Solve      <stem>.scp → cps → <stem>.opb, <stem>.pbp
+   ↳ Verify  <stem>.opb, <stem>.pbp → VeriPB → verdict
+  Certify    <stem>.scp → encode → <stem>.cake.opb
+   ↳ Verify  <stem>.cake.opb, <stem>.pbp → elaborate → <stem>.core.pbp → check → verdict
+  ```
+
+  The first Verify line is Verify's; the second is Certify's steps 2 and
+  3, VeriPB's check against CakePB-CP's encoding and CakePB-CP's check of
+  the kernel proof it writes.
+- **Solve:** solves `<stem>.scp` in the Solve tab, as its Solve button does:
+  the model being edited there if it is `<stem>.scp`, else opened from the
+  files panel first; `<stem>.opb` and `<stem>.pbp` are added to the files
+  panel, and the Solve tab shows the output. The toolbar says how it went;
+  Stop stops it. With Verify and Certify, a model added to the files panel
+  goes end to end without leaving the tab.
+- **Verify:** VeriPB checks `<stem>.pbp` against cps's encoding
+  `<stem>.opb` in this browser (`veripb <stem>.opb <stem>.pbp`,
+  `pkg/veripb.wasm`, in `certify-worker.js`), as the Verify tab's
+  `:check` does but on the files rather than the REPL session, and without
+  the CakePB-CP service. It is disabled while either file is missing. Its
+  result shows above the certificate (verdict, time, VeriPB's output on a
+  failure), kept per stem and stale once either file changes. Stop stops it
+  as it stops Certify.
 - **Certify:** shown only when the page's server has the CakePB-CP service
   (`api/cake/version` answers; otherwise the tab says so, and comparing
   still works on files in the files panel). It checks `<stem>.pbp` with
@@ -610,7 +635,19 @@ Certify tab (`modes/certify.js`), for one stem at a time:
   The summary says where the kernel proof stops when VeriPB stopped
   elaborating. The list shows the differences (or all rows), filtered by
   rule or text; clicking a row shows both steps with their line numbers and
-  subproofs, and what was compared.
+  subproofs, and what was compared. Steps are highlighted (literals; the
+  `@label` before the rule, naming the constraint the step derives, in the
+  label colour; constraints referred to, by label in cps's proof or by ID
+  in the kernel proof, in the ID colour, so the two match; and the rule
+  coloured by family: `rup`-like,
+  `red`, `pol`, solutions, `del`, `output`/`conclusion`/`end`, from the
+  theme's colours). Two options, remembered in the browser:
+  - **subproof lines:** each step's subproof lines on rows of their own
+    under it, indented by depth, blank on the side without them: VeriPB's
+    elaboration writes out the subproofs of `red` steps that cps leaves
+    for the checker to find, so cps's proof has no lines there;
+  - **tint by rule:** each row (and its subproof lines) tinted faintly by
+    its rule's colour (on by default).
 
 How it works:
 - **Shell:** `index.html`, `style.css` and `shell.js` provide the tab bar,
@@ -705,9 +742,13 @@ CakePB-CP service, through the Certify tab (opened by Certify ▸ in Solve and
 Verify and by Extras' link), it certifies an optimum and an unsatisfiable model, checks
 that the constraints match and the proof steps line up, the certificate going
 stale in Certify and in Extras when the proof is rewritten, and Certify
-disabled for a stem without a model; without the service, there is no
+disabled for a stem without a model. With or without it, the pipeline's
+four lines, and Verify checking the proof against cps's encoding (stale
+too when the proof is rewritten, with the service). Without the service, there is no
 Certify button, an added CakePB-CP encoding is still compared, and the
-Proofs view says it needs the kernel proof.
+Proofs view says it needs the kernel proof. Last, a model added to the
+files panel is solved, verified and (with the service) certified from the
+Certify tab.
 
 ## CakePB-CP service
 

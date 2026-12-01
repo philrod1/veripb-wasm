@@ -505,7 +505,10 @@ aside input[type=file] { display: none; }
 .certify-pipeline { display: flex; flex-direction: column; gap: 0.3rem; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--border); }
 .certify-pipeline p { margin: 0; }
 .pipe-row { display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; }
-.pipe-name { color: var(--muted); width: 4.5rem; flex: none; }
+.pipe-name { color: var(--muted); width: 5.5rem; flex: none; }
+/* A Verify line: the proof checked against the encoding on the line above. */
+.pipe-sub .pipe-name::before { content: "↳ "; }
+.pipe-sub + .pipe-row { margin-top: 0.2rem; }
 .pipe-arrow { color: var(--muted); }
 .pipe-file { padding: 0 0.35rem; border: 1px solid var(--border); border-radius: 3px; }
 .pipe-file.missing { color: var(--muted); border-style: dashed; }
@@ -547,6 +550,26 @@ aside input[type=file] { display: none; }
 .cmp-side h4 { margin: 0 0 0.2rem; font-size: 0.9em; color: var(--muted); }
 .cmp-side pre { margin: 0 0 0.3rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .certify-proofs .cmp-row { grid-template-columns: 5.5rem 6.5rem minmax(0, 1fr) minmax(0, 1fr); }
+/* Proof rules by family (certify.js RULE_FAMILY), from the theme's colours:
+   the rule word coloured, and with "tint by rule" a faint row background. */
+.certify-proofs {
+  --rule-rup: var(--variable); --rule-red: var(--cursor-accent); --rule-pol: var(--label);
+  --rule-sol: var(--ok); --rule-end: var(--fg); --rule-del: var(--muted);
+  --rule-sub: var(--muted); --rule-other: var(--fg);
+}
+.cmp-row.fam-rup, .pr-rup { --fam: var(--rule-rup); }
+.cmp-row.fam-red, .pr-red { --fam: var(--rule-red); }
+.cmp-row.fam-pol, .pr-pol { --fam: var(--rule-pol); }
+.cmp-row.fam-sol, .pr-sol { --fam: var(--rule-sol); }
+.cmp-row.fam-end, .pr-end { --fam: var(--rule-end); }
+.cmp-row.fam-del, .pr-del { --fam: var(--rule-del); }
+.cmp-row.fam-sub, .pr-sub { --fam: var(--rule-sub); }
+.cmp-row.fam-other, .pr-other { --fam: var(--rule-other); }
+.proof-rule { color: var(--fam); font-weight: 600; }
+.certify-proofs.tinted .cmp-row.fam { background: color-mix(in srgb, var(--fam) 7%, transparent); }
+.certify-proofs.tinted .cmp-row.fam:hover, .certify-proofs.tinted .cmp-row.fam.selected { background: color-mix(in srgb, var(--fam) 16%, transparent); }
+.proof-line-no { color: var(--muted); margin-right: 0.7em; }
+.cmp-row.proof-body-row .cmp-left, .cmp-row.proof-body-row .cmp-right { opacity: 0.85; }
 .proof-heads { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--border); }
 .proof-head { padding: 0.4rem 0.75rem; min-width: 0; }
 .proof-head + .proof-head { border-left: 1px solid var(--border); }

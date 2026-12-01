@@ -7,6 +7,10 @@
 // (the kernel proof) to the files panel. Certificates are kept per stem;
 // one whose model or proof has changed since is stale.
 //
+// Also verification, which needs no service: VeriPB (this browser) checks
+// <stem>.pbp against cp-solver's own encoding <stem>.opb, both from the
+// files panel. Kept per stem too, stale once either file changes.
+//
 // createCertification({ getFile, putFile, solved }) -> certification
 //   getFile(name) -> Promise<Uint8Array|null>, putFile(name, bytes): the files panel's;
 //   solved(stem) -> Uint8Array|null: the model the Solve tab last solved as <stem>.
@@ -14,10 +18,15 @@
 //   onChange(listener): listener() runs when availability, progress or a certificate changes;
 //   available() -> bool (the service answered); provenance() -> text (which cake_pb_cp);
 //   running() -> stem|null; missing(stem, names) -> reason|null  (names: the files panel's);
-//   certify(stem), stop(), filesChanged();
-//   certificate(stem) -> {state, step, headline, details, lines, stale} | null
+//   certify(stem), stop() (certifying and verifying), filesChanged();
+//   certificate(stem) -> {state, step, headline, details, lines, elaborated, stale} | null
 //     state "running" | "verified" | "failed"; step: the step running, or
 //     that failed ("encode" | "elaborate" | "check"), "done" once checked;
+//     elaborated: VeriPB's verdict on the proof against CakePB-CP's encoding;
+//   verifying() -> stem|null; verify(stem);
+//   verification(stem) -> {state, verdict, seconds, lines, stale} | null
+//     state "running" | "verified" | "failed"; verdict: VeriPB's `s VERIFIED …`
+//     line, or what went wrong; lines: VeriPB's output when it failed;
 //   certificateView(stem) -> element | null: the certificate, as the Certify tab shows it;
 //   status(stem) -> {state, text}: one line, as the Verify tab shows it
 //     (state also "none" and "stale").
@@ -54,6 +63,10 @@ export function createCertification({ getFile, putFile, solved }) {
   let current = null;    // the stem being certified
   // stem -> {state, step, headline, details, lines, hashes, stale}
   const certificates = new Map();
+  let verifier = null;   // the worker verifying
+  let verifyingStem = null;
+  // stem -> {state, verdict, seconds, lines, hashes: {opb, pbp}, stale}
+  const verifications = new Map();
 
   fetch("api/cake/version").then((r) => (r.ok ? r.json() : null)).then((info) => {
     if (!info?.limits) return;
@@ -133,7 +146,7 @@ export function createCertification({ getFile, putFile, solved }) {
           `Checked in ${duration(result.seconds)} by ${provenance()}. ${stem}.cake.opb and ${stem}.core.pbp are in the files panel.`,
         ];
         set(stem, result.verified
-          ? { state: "verified", step: "done", headline: result.verdict, details, hashes }
+          ? { state: "verified", step: "done", headline: result.verdict, details, hashes, elaborated: msg.elaborated }
           : { state: "failed", step: "check", headline: "Not certified: CakePB-CP rejected the kernel proof", details, lines: result.output, hashes });
         finish();
       }
@@ -141,7 +154,41 @@ export function createCertification({ getFile, putFile, solved }) {
     worker.postMessage({ type: "certify", stem, model, pbp, limit: cake.limits.proof });
   }
 
+  async function verify(stem) {
+    if (verifyingStem) return;
+    verifyingStem = stem;
+    verifications.set(stem, { state: "running", verdict: "VeriPB checks the proof (this browser)…", lines: [], hashes: null, stale: false });
+    onChange();
+    const [opb, pbp] = await Promise.all([getFile(`${stem}.opb`), getFile(`${stem}.pbp`)]);
+    const done = (record) => {
+      verifications.set(stem, { lines: [], seconds: null, stale: false, ...record });
+      verifyingStem = null;
+      onChange();
+    };
+    if (!opb || !pbp) return done({ state: "failed", verdict: `${stem}.${opb ? "pbp" : "opb"} is not in the files panel`, hashes: null });
+    const hashes = { opb: await sha256(opb), pbp: await sha256(pbp) };
+    verifier = new Worker(new URL("../certify-worker.js", import.meta.url), { type: "module" });
+    verifier.onerror = (event) => {
+      verifier = null;
+      done({ state: "failed", verdict: event.message ?? "the worker could not start", hashes });
+    };
+    verifier.onmessage = ({ data: msg }) => {
+      if (msg.type !== "verified") return;
+      verifier.terminate();
+      verifier = null;
+      done({ state: msg.ok ? "verified" : "failed", verdict: msg.verdict, seconds: msg.seconds, lines: msg.output, hashes });
+    };
+    verifier.postMessage({ type: "verify", stem, opb, pbp });
+  }
+
   function stop() {
+    if (verifyingStem) {
+      verifier?.terminate();
+      verifier = null;
+      verifications.set(verifyingStem, { state: "failed", verdict: "Stopped.", lines: [], hashes: null, stale: false });
+      verifyingStem = null;
+      onChange();
+    }
     if (!current) return;
     worker?.terminate();
     worker = null;
@@ -160,6 +207,15 @@ export function createCertification({ getFile, putFile, solved }) {
         const stale = await sha256(now.model) !== certificate.hashes.model || await sha256(now.pbp) !== certificate.hashes.pbp;
         if (stale !== certificate.stale) {
           certificate.stale = stale;
+          changed = true;
+        }
+      }
+      for (const [stem, verification] of verifications) {
+        if (stem === verifyingStem || !verification.hashes?.opb || !verification.hashes?.pbp) continue;
+        const [opb, pbp] = await Promise.all([getFile(`${stem}.opb`), getFile(`${stem}.pbp`)]);
+        const stale = await sha256(opb) !== verification.hashes.opb || await sha256(pbp) !== verification.hashes.pbp;
+        if (stale !== verification.stale) {
+          verification.stale = stale;
           changed = true;
         }
       }
@@ -200,6 +256,9 @@ export function createCertification({ getFile, putFile, solved }) {
     running: () => current,
     missing,
     certify,
+    verifying: () => verifyingStem,
+    verify,
+    verification: (stem) => verifications.get(stem) ?? null,
     stop,
     filesChanged,
     certificate: (stem) => certificates.get(stem) ?? null,

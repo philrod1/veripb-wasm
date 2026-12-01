@@ -8,10 +8,17 @@
 //     files: the files panel's; verify(stem): load stem.opb and stem.pbp in the REPL;
 //     certify(stem): show the Certify tab on stem.
 //   instance: { open(name), filesChanged(), note(text), focus(), dirty() -> bool,
-//               solvedModel(stem) -> Uint8Array|null, solvedStem() -> stem|null }
+//               solvedModel(stem) -> Uint8Array|null, solvedStem() -> stem|null,
+//               modelStem() -> stem|null, solving() -> stem|null,
+//               solveStem(stem) -> Promise<{solved, status}>, stop() }
 //     open(name): edit model `name` from the files panel; filesChanged():
 //     the files panel's list has changed; solvedModel(stem): the model text
-//     the last solve wrote <stem>.opb and <stem>.pbp for, if it was <stem>.
+//     the last solve wrote <stem>.opb and <stem>.pbp for, if it was <stem>;
+//     modelStem(): the stem of the model being edited, once saved; solving():
+//     the stem being solved; solveStem(stem): solves <stem>.scp as the Solve
+//     button does (the model being edited if it is <stem>.scp, else opened
+//     from the files panel first): solved whether it wrote both files,
+//     status the result line; stop(): stops a solve.
 //
 // The model is solved under its file name: `cps /<stem>.scp --proof /<stem>`
 // writes <stem>.opb and <stem>.pbp, which are added to the files panel.
@@ -275,8 +282,12 @@ export function mount(root, host) {
     errors.textContent = errors.textContent ? `${errors.textContent}\n${text}` : text;
     errors.hidden = false;
   }
+  // solveStem's caller, told how the solve went.
+  let onFinish = null;
   function finish(title, status) {
     running = false;
+    onFinish?.({ solved: !!solved, status });
+    onFinish = null;
     clearInterval(timer);
     resultTitle.textContent = title;
     host.setStatus(status);
@@ -361,14 +372,25 @@ export function mount(root, host) {
     finish(`Result: ${answer ?? "done"} · ${time}`, `${answer ?? "done"} · ${time}`);
   }
 
-  stopButton.addEventListener("click", () => {
+  function stop() {
     if (!running) return;
     worker?.terminate();
     worker = null;
     closeLines();
     finish(`Result: stopped after ${seconds(performance.now() - started)}`, "solver stopped");
     note("Stopped. The output so far is shown; no files were written.");
-  });
+  }
+  stopButton.addEventListener("click", stop);
+
+  async function solveStem(stem) {
+    if (running) return { solved: false, status: `the solver is busy with ${stemOf(name)}` };
+    const fileName = `${stem}.scp`;
+    if (name !== fileName || !named) await open(fileName);
+    if (name !== fileName) return { solved: false, status: `${fileName} was not opened in the Solve tab` };
+    const result = new Promise((resolve) => { onFinish = resolve; });
+    solve();
+    return result;
+  }
   solveButton.addEventListener("click", solve);
   verifyButton.addEventListener("click", () => {
     if (solved && solved.text === editor.value) host.verify(solved.stem);
@@ -393,5 +415,9 @@ export function mount(root, host) {
     dirty,
     solvedModel: (stem) => (solved?.stem === stem ? new TextEncoder().encode(solved.text) : null),
     solvedStem: () => solved?.stem ?? null,
+    modelStem: () => (named ? stemOf(name) : null),
+    solving: () => (running ? stemOf(name) : null),
+    solveStem,
+    stop,
   };
 }

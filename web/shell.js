@@ -131,6 +131,10 @@ async function start() {
     certification,
     formulaStem: () => repl.formulaStem(),
     solvedStem: () => solver.solvedStem(),
+    modelStem: () => solver.modelStem(),
+    solving: () => solver.solving(),
+    solve: (stem) => solver.solveStem(stem),
+    stopSolve: () => solver.stop(),
   });
   show(initialTab());
 }

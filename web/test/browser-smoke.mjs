@@ -707,6 +707,16 @@ await tab("Solve").click();
 await page.click(".solver-actions button:has-text('Certify')");
 check("certify: Certify ▸ opens the Certify tab", await until(() => page.isVisible(".certify-bar")));
 check("certify: on the solved stem", (await page.inputValue(".certify-stem")) === "nqueens_8", await page.inputValue(".certify-stem"));
+// The pipeline: each encoding, and under it the proof checked against it.
+const pipeNames = await page.$$eval(".mode-certify .pipe-row .pipe-name", (n) => n.map((x) => x.textContent));
+check("certify: Solve, Verify, Certify, Verify lines", pipeNames.join() === "Solve,Verify,Certify,Verify", pipeNames.join());
+// Verify (no service needed): VeriPB checks the proof against cps's encoding.
+await page.click(".certify-bar button:has-text('Verify')");
+const verifyVerdict = () => page.textContent(".mode-certify .pipe-row:nth-child(2) .pipe-verdict", { timeout: 1000 }).catch(() => "");
+check("certify: Verify checks the proof against cps's encoding", await until(async () => (await verifyVerdict()).startsWith("✓ s VERIFIED"), 30000),
+  await verifyVerdict());
+check("certify: and says so", (await certifyText(".certify-certificate")).includes("against cps's encoding nqueens_8.opb"),
+  (await certifyText(".certify-certificate")).slice(0, 200));
 if (!service) {
   check("certify: no Certify button without the CakePB-CP service", await page.isHidden(certifyButton));
   check("certify: and the tab says why", (await certifyText(".certify-note")).includes("not available"), await certifyText(".certify-note"));
@@ -724,13 +734,13 @@ if (!service) {
 } else {
   check("certify: Certify enabled for the solved model", await until(() => page.isEnabled(certifyButton)));
   await page.click(certifyButton);
-  const verdict = () => certifyText(".certify-certificate .cert-verdict");
+  const verdict = () => certifyText(".certify-certificate .certificate:not(.verification) .cert-verdict");
   check("certify: CakePB-CP verifies the optimum", await until(async () => (await verdict()) === "s VERIFIED BOUNDS 2 <= OBJ <= 2", 30000),
     await verdict());
   const certificate = await certifyText(".certify-certificate");
   check("certify: the certificate says what was checked", ["as solved in the Solve tab", "nqueens_8.core.pbp", "sha256", "CakeML"]
     .every((text) => certificate.includes(text)), certificate);
-  check("certify: the pipeline shows the verdict", await until(async () => !!(await page.$(".mode-certify .pipe-verdict.done"))));
+  check("certify: the pipeline shows the verdict", await until(async () => !!(await page.$(".mode-certify .pipe-row:last-child .pipe-verdict.done"))));
   check("certify: the encoding and kernel proof added to the files", await until(async () => {
     const names = await fileNames();
     return names.includes("nqueens_8.cake.opb") && names.includes("nqueens_8.core.pbp");
@@ -755,6 +765,31 @@ if (!service) {
     const text = await certifyText(".certify-proofs .cmp-detail");
     return text.includes("cps: nqueens_8.pbp") && text.includes("kernel proof: nqueens_8.core.pbp") && text.includes("compared as");
   }), (await certifyText(".certify-proofs .cmp-detail")).slice(0, 200));
+  // Rules coloured by family; subproof lines on their own rows, blank on cps's side.
+  await page.fill(".certify-proofs .pane-filter", "red");
+  check("certify: rules coloured by family", await until(async () => !!(await page.$(".certify-proofs .cmp-list .proof-rule.pr-red"))));
+  check("certify: rows tinted by rule", !!(await page.$(".certify-proofs.tinted .cmp-list .cmp-row.fam-red")));
+  await page.fill(".certify-proofs .pane-filter", "pol @");
+  check("certify: a label naming the step's constraint is a label, its operands are IDs", await until(async () => {
+    const cell = await page.$(".certify-proofs .cmp-list .cmp-row .cmp-left");
+    if (!cell) return false;
+    const [defines, refers] = await Promise.all([cell.$$eval(".tok-label", (e) => e.map((x) => x.textContent)), cell.$$eval(".tok-id", (e) => e.map((x) => x.textContent))]);
+    return defines.length <= 1 && refers.length >= 1 && refers.every((t) => t.startsWith("@"));
+  }));
+  await page.fill(".certify-proofs .pane-filter", "red");
+  check("certify: subproof lines hidden by default", !(await page.$(".certify-proofs .proof-body-row")));
+  await page.click(".certify-proofs label:has-text('subproof lines') input");
+  check("certify: subproof lines shown under their step", await until(async () => {
+    const row = await page.$(".certify-proofs .proof-body-row");
+    if (!row) return false;
+    const [left, right] = await Promise.all([row.$eval(".cmp-left", (e) => e.textContent), row.$eval(".cmp-right", (e) => e.textContent)]);
+    return left === "" && /qed|proofgoal/.test(right);
+  }));
+  await page.click(".certify-proofs label:has-text('subproof lines') input");
+  await page.click(".certify-proofs label:has-text('tint by rule') input");
+  check("certify: tint off", !(await page.$(".certify-proofs.tinted")));
+  await page.click(".certify-proofs label:has-text('tint by rule') input");
+  await page.fill(".certify-proofs .pane-filter", "");
   await page.click(".certify-views .tab:has-text('Encodings')");
   // Verify's Extras: the certification in one line, with a link.
   await tab("Verify").click();
@@ -773,16 +808,43 @@ if (!service) {
   await page.click(".tab-extras .link-button");
   check("certify: the link opens the Certify tab on the stem", await until(() => page.isVisible(".certify-bar"))
     && (await page.inputValue(".certify-stem")) === "nqueens_8");
-  check("certify: the certificate is stale there too", await until(async () => !!(await page.$(".mode-certify .certificate.stale"))));
+  check("certify: the certificate is stale there too", await until(async () => !!(await page.$(".mode-certify .certificate:not(.verification).stale"))));
+  check("certify: so is the verification", !!(await page.$(".mode-certify .pipe-row:nth-child(2) .pipe-verdict.stale")));
   await page.click(certifyButton);
   check("certify: CakePB-CP verifies it", await until(async () => (await verdict()) === "s VERIFIED UNSATISFIABLE", 30000), await verdict());
-  check("certify: the new certificate is current", !(await page.$(".mode-certify .certificate.stale")));
+  check("certify: the new certificate is current", !(await page.$(".mode-certify .certificate:not(.verification).stale")));
   // A stem without a model: Certify says what it needs.
   await page.selectOption(".certify-stem", "clique");
   check("certify: disabled without the model", await until(() => page.isDisabled(certifyButton))
     && (await page.getAttribute(certifyButton, "title")).includes("clique.scp"), await page.getAttribute(certifyButton, "title"));
   check("certify: and says why", (await certifyText(".certify-note")).includes("Certify needs clique.scp (the model) and clique.pbp (the proof)"),
     await certifyText(".certify-note"));
+}
+
+// End to end in the Certify tab: a model added, solved, verified (and,
+// with the service, certified) there.
+await tab("Certify").click();
+await dropFiles([["tiny.scp", "( (version 1)\n  (variables (x 0 3) (y 0 3))\n  (constraints (c1 lin_equals (1 x 1 y) 3) (c2 not_equals x y))\n  (prob_type enumerate) )\n"]]);
+await until(async () => (await page.$$eval(".certify-stem option", (o) => o.map((x) => x.value))).includes("tiny"));
+await page.selectOption(".certify-stem", "tiny");
+const solveHere = ".certify-bar button:has-text('Solve')";
+check("certify: Solve for a stem with only a model", await until(() => page.isEnabled(solveHere))
+  && await page.isDisabled(".certify-bar button:has-text('Verify')"));
+await page.click(solveHere);
+check("certify: Solve writes the encoding and proof", await until(async () => {
+  const names = await fileNames();
+  return names.includes("tiny.opb") && names.includes("tiny.pbp");
+}, 30000));
+check("certify: and says how it went", await until(async () => (await certifyText(".certify-note")).startsWith("Solved tiny:")),
+  await certifyText(".certify-note"));
+check("certify: the pipeline shows cps done", await until(async () => !!(await page.$(".mode-certify .pipe-row:first-child .pipe-step.done"))));
+await until(() => page.isEnabled(".certify-bar button:has-text('Verify')"));
+await page.click(".certify-bar button:has-text('Verify')");
+check("certify: then Verify", await until(async () => (await verifyVerdict()).startsWith("✓ s VERIFIED"), 30000), await verifyVerdict());
+if (service) {
+  await until(() => page.isEnabled(certifyButton));
+  await page.click(certifyButton);
+  check("certify: then Certify", await until(async () => !!(await page.$(".mode-certify .pipe-row:last-child .pipe-verdict.done")), 30000));
 }
 
 check("no page errors", errors.length === 0, errors.join(" | "));

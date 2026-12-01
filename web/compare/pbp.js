@@ -55,7 +55,8 @@ function ruleOf(text) {
  * text the step's first line, trimmed; label its `@label` (without the @)
  * or null; id the ID of the constraint it derives, or null (counted from
  * `formula`, the encoding's number of constraints, or from `f N ;`); body
- * the lines of its subproofs, as [{line, text}].
+ * the lines of its subproofs, as [{line, text, depth}] (depth: how many
+ * subproofs the line is inside, a closing qed or end counted outside its own).
  */
 export function parseProof(text, formula = 0) {
   const steps = [];
@@ -73,9 +74,10 @@ export function parseProof(text, formula = 0) {
       next = Number(t.match(/^f\s+(\d+)/)?.[1] ?? next);
       continue;
     }
+    const closes = rule === "qed" || (rule === "end" && !t.startsWith("end pseudo-Boolean"));
     let step = null;
     if (open) {
-      open.body.push({ line: i + 1, text: t });
+      open.body.push({ line: i + 1, text: t, depth: closes ? frames.length - 1 : frames.length });
     } else {
       step = { line: i + 1, text: t, rule, label: t.match(/^@(\S+)/)?.[1] ?? null, id: null, body: [] };
       steps.push(step);
@@ -87,7 +89,7 @@ export function parseProof(text, formula = 0) {
     } else if (rule === "proofgoal") {
       next += 1;  // the goal's negation
       frames.push({});
-    } else if (rule === "qed" || (rule === "end" && !t.startsWith("end pseudo-Boolean"))) {
+    } else if (closes) {
       const frame = frames.pop();
       if (!frame || !("step" in frame)) continue;
       next += 1;  // the constraint the subproof proves
