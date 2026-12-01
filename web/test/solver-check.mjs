@@ -1,4 +1,4 @@
-// Checks the Solver tab's solver: pkg/cps.wasm, run by host.js's runCommand
+// Checks the Solve tab's solver: pkg/cps.wasm, run by host.js's runCommand
 // as solver-worker.js runs it, on each of pkg/models/*.scp. Its output must
 // match a native cps (if $CPS names one) and the OPB and proof it writes must
 // verify with pkg/veripb.wasm. A broken model must fail with cps's error and
@@ -79,7 +79,7 @@ check("broken model: cps exits 1", bad.exit === 1, `exit ${bad.exit}`);
 check("broken model: cps's problem on stderr", bad.err.some((l) => l.startsWith("/broken.scp:1:1: error: ")), bad.err.join(" | "));
 check("broken model: no files written", !readFile(broken, "broken.opb") && !readFile(broken, "broken.pbp"));
 
-// `cps --check --json` (the Solver tab's diagnostics, check-worker.js): every
+// `cps --check --json` (the Solve tab's diagnostics, check-worker.js): every
 // error in the model, with where it is.
 const checkModel = (text) => {
   const root = createRoot();
@@ -108,7 +108,7 @@ check("constraints: listed", kinds.length > 0 && kinds.some((k) => k.keyword ===
 check("constraints: each with arguments, summary and example", kinds.every((k) => Array.isArray(k.arguments) && k.summary && typeof k.example === "string"));
 
 // An optimisation problem: each better solution, then OPTIMUM and the best
-// value (the Solver tab's answer line), with a proof veripb accepts.
+// value (the Solve tab's answer line), with a proof veripb accepts.
 const optimise = createRoot();
 writeFile(optimise, "opt.scp", "( (version 1)\n  (variables (x 0 3) (y 0 3) (z 0 3) (m 0 3))\n"
   + "  (constraints (d all_different (x y z)) (mx array_max (x y z) m))\n  (prob_type (minimize m)) )\n");

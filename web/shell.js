@@ -1,28 +1,34 @@
 // Page shell: tab bar, status line and files panel.
 //
-// Two tabs, both mounted at start and kept while hidden: Solver
-// (modes/solver.js) and Verify (enhanced mode, modes/enhanced.js). The
-// Verify tab's worker holds the files panel's files.
+// Three tabs, all mounted at start and kept while hidden: Solve
+// (modes/solver.js), Verify (enhanced mode, modes/enhanced.js) and Certify
+// (modes/certify.js). The Verify tab's worker holds the files panel's
+// files. The certification (modes/certification.js) is the shell's: the
+// Certify tab runs it, the Verify tab shows its status.
 //
 // Verify (enhanced mode):
 //   mount(root, host) -> instance
 //     root: element to render into
 //     host: { files: Map<name, Uint8Array>, setStatus(text), setFiles([{name, size}]),
-//             solved(stem) -> Uint8Array|null }
-//       solved: the model the Solver tab last solved as <stem> (what Certify checks)
+//             certification, certify(stem) }
+//       certify(stem): show the Certify tab on <stem>
 //   instance: { putFile(name, bytes), deleteFile(name), getFile(name) -> Promise<Uint8Array|null>,
 //               snapshot() -> Promise<Map<name, Uint8Array>>, run(command), note(text), focus(), unmount(),
-//               resources() -> Promise (see resources.js) }
-//     run(command): runs a REPL line as if typed at the prompt.
-// Solver: see modes/solver.js.
+//               resources() -> Promise (see resources.js), formulaStem() -> stem|null }
+//     run(command): runs a REPL line as if typed at the prompt; formulaStem: the
+//     loaded formula's stem.
+// Solve: see modes/solver.js. Certify: see modes/certify.js.
 //
-// Tab choice: `?mode=<name>` in the URL, else the last choice, else solver.
+// Tab choice: `?mode=<name>` in the URL (solver, verify or certify; solve
+// for solver), else the last choice, else solver.
 
 import { bytes, createResources } from "./resources.js";
+import { createCertification } from "./modes/certification.js";
 
 const TABS = {
-  solver: { label: "Solver", load: () => import("./modes/solver.js") },
+  solver: { label: "Solve", load: () => import("./modes/solver.js") },
   verify: { label: "Verify", load: () => import("./modes/enhanced.js") },
+  certify: { label: "Certify", load: () => import("./modes/certify.js") },
 };
 
 const STORAGE_KEY = "veripb-repl-mode";
@@ -39,6 +45,8 @@ let currentName = null;
 let current = null;
 let repl = null;
 let solver = null;
+let certifier = null;
+let certification = null;
 let sessionHasFiles = false;
 let fileListing = [];
 
@@ -54,7 +62,8 @@ for (const [name, { label }] of Object.entries(TABS)) {
 }
 
 function initialTab() {
-  const fromUrl = new URLSearchParams(location.search).get("mode");
+  const asked = new URLSearchParams(location.search).get("mode");
+  const fromUrl = asked === "solve" ? "solver" : asked;
   let stored = null;
   try { stored = localStorage.getItem(STORAGE_KEY); } catch {}
   return [fromUrl, stored, "solver"].find((name) => TABS[name]);
@@ -83,12 +92,23 @@ const setStatus = (name) => (text) => {
 };
 
 async function start() {
-  const [verifyModule, solverModule] = await Promise.all([TABS.verify.load(), TABS.solver.load()]);
+  const [verifyModule, solverModule, certifyModule] = await Promise.all(
+    [TABS.verify.load(), TABS.solver.load(), TABS.certify.load()]);
+  certification = createCertification({
+    getFile: (name) => repl.getFile(name),
+    putFile: (name, data) => repl.putFile(name, data),
+    solved: (stem) => solver?.solvedModel(stem) ?? null,
+  });
+  const certify = (stem) => {
+    show("certify");
+    certifier.open(stem);
+  };
   repl = tabs.verify.instance = await verifyModule.mount(tabs.verify.root, {
     files: new Map(),
     setStatus: setStatus("verify"),
     setFiles: renderFiles,
-    solved: (stem) => solver?.solvedModel(stem) ?? null,
+    certification,
+    certify,
   });
   solver = tabs.solver.instance = solverModule.mount(tabs.solver.root, {
     setStatus: setStatus("solver"),
@@ -102,14 +122,27 @@ async function start() {
       repl.run(`:instance ${stem}`);
       repl.focus();
     },
+    certify,
+  });
+  certifier = tabs.certify.instance = certifyModule.mount(tabs.certify.root, {
+    setStatus: setStatus("certify"),
+    files: () => fileListing,
+    getFile: (name) => repl.getFile(name),
+    certification,
+    formulaStem: () => repl.formulaStem(),
+    solvedStem: () => solver.solvedStem(),
+    modelStem: () => solver.modelStem(),
+    solving: () => solver.solving(),
+    solve: (stem) => solver.solveStem(stem),
+    stopSolve: () => solver.stop(),
   });
   show(initialTab());
 }
 
-// Files a double-click (or Enter) uses: models open in the Solver tab,
+// Files a double-click (or Enter) uses: models open in the Solve tab,
 // formulas and proofs are loaded into the REPL.
 const FILE_KINDS = [
-  { pattern: /\.scp$/i, badge: "M", title: "Model (.scp)", action: (name) => `open ${name} in the Solver tab`,
+  { pattern: /\.scp$/i, badge: "M", title: "Model (.scp)", action: (name) => `open ${name} in the Solve tab`,
     use(name) { show("solver"); solver.open(name); } },
   { pattern: /\.opb$/i, badge: "F", title: "Formula (.opb)", action: (name) => `run :load ${name}`,
     use(name) { show("verify"); repl.run(`:load ${name}`); repl.focus(); } },
@@ -121,6 +154,8 @@ function renderFiles(list) {
   fileListing = list;
   sessionHasFiles = list.length > 0;
   solver?.filesChanged();
+  certification?.filesChanged();
+  certifier?.filesChanged();
   fileList.replaceChildren(...list.map(({ name, size }) => {
     const item = document.createElement("li");
     const kind = FILE_KINDS.find((k) => k.pattern.test(name));

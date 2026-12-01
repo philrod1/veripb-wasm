@@ -10,7 +10,7 @@ kept as patch series and applied into `work/`.
 | Target | What |
 |---|---|
 | `wasm32-unknown-unknown` | veripb library (browser), veripb-repl core without the TUI |
-| `wasm32-wasip1` | veripb command-line binary, run under a WASI runtime; veripb-repl's line interface as a WASI reactor (`web-repl`, the page's Verify tab); cp-solver's `cps` command-line binary (the Solver tab: solving, and `--check` for its diagnostics) |
+| `wasm32-wasip1` | veripb command-line binary, run under a WASI runtime; veripb-repl's line interface as a WASI reactor (`web-repl`, the page's Verify tab); cp-solver's `cps` command-line binary (the Solve tab: solving, and `--check` for its diagnostics) |
 
 ## Layout
 
@@ -29,7 +29,7 @@ kept as patch series and applied into `work/`.
 | `wasi-run/` | Node.js `node:wasi` runners for the WASI binary and WASI test binaries |
 | `bigint-probe/` | prints `malachite-bigint` and `i128` results, for diffing native against wasm |
 | `web-repl/` | veripb-repl's line interface as a `wasm32-wasip1` reactor, built against `work/veripb-repl-tui` and `work/crossterm`: `vr_init`, `vr_line`, `vr_alloc`, `vr_free`; JSON views `vr_state` (a session summary; `vr_state_quick` without the database), `vr_view` (a window of a pane's rows, filtered; `src/views.rs`), `vr_find` (one constraint by label or ID), `vr_preserved`, `vr_explain` (`:explain <n>`'s checker output, and the plain-English explanation from veripb-repl's `teach`, as JSON by `src/teach.rs`), `vr_extras` (`:check` and `:objective` output, bounds), `vr_complete` (the TUI's completer), `vr_themes` (the TUI's palettes), `vr_commands`, `vr_glossary` (veripb-repl's `teach::glossary`), `vr_line_ids` (the constraint IDs checked proof lines in a range derived, from one streamed trace; `src/trace.rs`), `vr_buffer_edit` (one undoable proof-line edit), plus `vr_toggle_breakpoint` and `vr_result_ptr` |
-| `web/` | browser page: Solver and Verify tabs, cps and veripb in Web Workers |
+| `web/` | browser page: Solve, Verify and Certify tabs, cps and veripb in Web Workers |
 | `scripts/build-web.sh` | builds `web/pkg/` (generated, not tracked) |
 | `scripts/serve.py` | serves `web/` locally |
 | `cake-service/` | the CakePB-CP service: an HTTP service (Rust) that runs `cake_pb_cp` in a sandbox, behind `/api/cake/`; its systemd unit, nginx configuration and AppArmor profile |
@@ -171,16 +171,18 @@ server, except Certify where the server has the CakePB-CP service
 ([below](#cakepb-cp-service)); files live in an in-memory filesystem in the
 tab and are lost on reload.
 
-Two tabs, chosen in the header or with `?mode=solver` or `?mode=verify` in
-the URL (the last choice is remembered; Solver by default):
+Three tabs, chosen in the header or with `?mode=solver` (or `solve`),
+`?mode=verify` or `?mode=certify` in the URL (the last choice is
+remembered; Solve by default):
 
 | Tab | What |
 |---|---|
-| Solver | edit a constraint model (`.scp`) and solve it with cp-solver, which writes an OPB formula and a VeriPB proof |
+| Solve | edit a constraint model (`.scp`) and solve it with cp-solver, which writes an OPB formula and a VeriPB proof |
 | Verify | veripb-repl's enhanced mode: browser-native panes driven by session data |
+| Certify | certify a proof with CakePB-CP, the verified checker, and compare CakePB-CP's encoding and kernel proof with cps's |
 
-Both tabs stay open while hidden: switching keeps the model, the results and
-the proof session.
+All tabs stay open while hidden: switching keeps the model, the results,
+the proof session and the comparison.
 
 If the REPL crashes (for example, out of WebAssembly memory on a very
 large proof) or after `:quit`, the page offers **Restart the
@@ -216,7 +218,7 @@ Files panel (left; "Files" in the header hides and shows it, remembered):
 - **Upload:** adds local files.
 - **Badges:** M marks a model (`.scp`), F a formula (`.opb`), P a proof (`.pbp`). Hover a name for its size.
 - **Use a file:** double-click its name (or focus it and press Enter) to open
-  a model in the Solver tab, or, in the Verify tab, to run
+  a model in the Solve tab, or, in the Verify tab, to run
   `:load <name>` for a formula or `:source <name>` for a proof, as if typed
   at the prompt.
 - **Download:** ↓ next to a file.
@@ -247,7 +249,7 @@ cp-solver differs between test and release builds:
   (offline), the commit already there is built, with a warning.
 
 `web/pkg/build.json` records which (`{"cpSolver": {"branch", "commit",
-"url"}}`), and the Solver tab shows it at the right of its model bar
+"url"}}`), and the Solve tab shows it at the right of its model bar
 (`cp-solver main · a0b9a6f`, a link to the commit; a dev build in amber).
 Should the release's cps lack an option the page uses, that feature is left
 out: without `--check` there is no Problems list, without `--constraints`
@@ -258,7 +260,7 @@ no kind completion or signatures.
 Serve from the host if the container publishes no ports: `web/` is part of
 the bind-mounted repo.
 
-Solver tab:
+Solve tab:
 - **Model bar:** the model's name (• once edited and not saved); **From
   files…** opens a model in the files panel; **Examples…** opens one of
   cp-solver's `examples` (adding it to the files panel); **New** starts from
@@ -315,8 +317,9 @@ Solver tab:
 - **Verify ▸:** once the model in the editor has been solved, shows the
   Verify tab and runs `:instance <stem>` there, which loads `<stem>.opb`
   and sources `<stem>.pbp`. Editing the model disables it until the next
-  solve. If the REPL is busy, Output says so and nothing is run. There,
-  Certify checks the proof with CakePB-CP (below).
+  solve. If the REPL is busy, Output says so and nothing is run.
+- **Certify ▸:** with the same condition, shows the Certify tab on the
+  model's stem.
 
 Output and command line (Verify tab):
 - **Input:** one line per Enter. Up and Down step through command history.
@@ -420,25 +423,9 @@ Verify tab (enhanced mode):
   history and the transcript), only while the REPL is idle; tooltips are the
   commands' usage and summary from veripb-repl (`help::COMMANDS`,
   `debug::MODE_VOCABULARY`, sent by `vr_commands`).
-- **Certify** (after Debug; `modes/certification.js`): shown only when the
-  page's server has the CakePB-CP service (`api/cake/version` answers).
-  For a loaded formula `<stem>.opb`, it checks `<stem>.pbp` from the files
-  panel with CakePB-CP, against the model the Solver tab solved to write it
-  (else `<stem>.scp` from the files panel); it is disabled, saying which,
-  while either is missing. It opens the Extras tab, which shows the three
-  steps as they run:
-  1. the service encodes the model with `cake_pb_cp <stem>.scp`, CakePB-CP's
-     own OPB;
-  2. this browser checks `<stem>.pbp` against that OPB and elaborates it
-     into a kernel proof (`veripb --force-checked-deletion <stem>.cake.opb
-     <stem>.pbp --elaborate <stem>.core.pbp`, `pkg/veripb.wasm`), stopping
-     if the kernel proof grows past the service's proof limit;
-  3. the service checks the kernel proof with `cake_pb_cp <stem>.scp
-     <stem>.core.pbp`.
-
-  `<stem>.cake.opb` (also when a later step fails) and `<stem>.core.pbp` are
-  added to the files panel. Certify checks the files, not proof edits made
-  in the REPL.
+- **Certify ▸:** at the right of the command buttons, outside `:debug` mode;
+  with a formula loaded, shows the Certify tab on its stem (`x` for
+  `x.opb` or `x.cake.opb`).
 - **Statistics:** click a pane's title (or focus it and press Enter):
   - **Proof:** lines by rule as a donut (the five most frequent, the rest
     as "other"; hover a slice or legend row for its share), and every rule
@@ -509,14 +496,11 @@ Verify tab (enhanced mode):
     CONCLUDED`), the proof's checked and unchecked counts, a rejected
     line's reason, the intended conclusion (the sourced proof file's, or
     `:conclusion`'s; verified or not yet), and the veripb version.
-  - **Certification (CakePB-CP):** with the CakePB-CP service, Certify's
-    progress (with Stop) or certificate for the loaded formula's stem:
-    CakePB-CP's verdict (`s VERIFIED …`; for an optimisation problem,
-    bounds on the objective as written), the model and kernel proof it
-    checked with their SHA-256, the time, and which `cake_pb_cp` checked
-    it; on a failure, the step and its messages. Certificates are kept per
-    stem for the page's session; one whose model or proof has changed since
-    is greyed as stale. Without a certificate, what Certify needs.
+  - **Certification (CakePB-CP):** the loaded formula's stem's
+    certification in one line (certified with its verdict, stale, not
+    certified, or certifying), and "Open in Certify", which shows the
+    Certify tab on that stem. For `<stem>.opb` or CakePB-CP's
+    `<stem>.cake.opb`.
   - **Objective:** `:objective`'s report: the objective, the best value
     found so far, and the best value with checked-deletion guarantees.
   - **Summary:** formula constraints and variables; database size, core
@@ -553,13 +537,127 @@ Differences from `veripb-repl --plain`:
   constraint.
 - No "Working…" line before `:source` and `:instance`.
 
+Certify tab (`modes/certify.js`), for one stem at a time:
+- **Stem:** chosen from the stems with a `.scp`, `.opb`, `.pbp`,
+  `.cake.opb` or `.core.pbp` in the files panel; it follows the formula
+  loaded in Verify and the last solve, and Certify ▸ (Solve and Verify) and
+  "Open in Certify" (Verify's Extras) set it.
+- **Pipeline:** the stem's files, present or missing, and each step's
+  state, on four lines: each encoding, and under it the proof checked
+  against it.
+
+  ```
+  Solve      <stem>.scp → cps → <stem>.opb, <stem>.pbp
+   ↳ Verify  <stem>.opb, <stem>.pbp → VeriPB → verdict
+  Certify    <stem>.scp → encode → <stem>.cake.opb
+   ↳ Verify  <stem>.cake.opb, <stem>.pbp → elaborate → <stem>.core.pbp → check → verdict
+  ```
+
+  The first Verify line is Verify's; the second is Certify's steps 2 and
+  3, VeriPB's check against CakePB-CP's encoding and CakePB-CP's check of
+  the kernel proof it writes.
+- **Solve:** solves `<stem>.scp` in the Solve tab, as its Solve button does:
+  the model being edited there if it is `<stem>.scp`, else opened from the
+  files panel first; `<stem>.opb` and `<stem>.pbp` are added to the files
+  panel, and the Solve tab shows the output. The toolbar says how it went;
+  Stop stops it. With Verify and Certify, a model added to the files panel
+  goes end to end without leaving the tab.
+- **Verify:** VeriPB checks `<stem>.pbp` against cps's encoding
+  `<stem>.opb` in this browser (`veripb <stem>.opb <stem>.pbp`,
+  `pkg/veripb.wasm`, in `certify-worker.js`), as the Verify tab's
+  `:check` does but on the files rather than the REPL session, and without
+  the CakePB-CP service. It is disabled while either file is missing. Its
+  result shows above the certificate (verdict, time, VeriPB's output on a
+  failure), kept per stem and stale once either file changes. Stop stops it
+  as it stops Certify.
+- **Certify:** shown only when the page's server has the CakePB-CP service
+  (`api/cake/version` answers; otherwise the tab says so, and comparing
+  still works on files in the files panel). It checks `<stem>.pbp` with
+  CakePB-CP, against the model the Solve tab solved to write it (else
+  `<stem>.scp` from the files panel); it is disabled, saying which, while
+  either is missing. Its three steps:
+  1. the service encodes the model with `cake_pb_cp <stem>.scp`, CakePB-CP's
+     own OPB;
+  2. this browser checks `<stem>.pbp` against that OPB and elaborates it
+     into a kernel proof (`veripb --force-checked-deletion <stem>.cake.opb
+     <stem>.pbp --elaborate <stem>.core.pbp`, `pkg/veripb.wasm`), stopping
+     if the kernel proof grows past the service's proof limit;
+  3. the service checks the kernel proof with `cake_pb_cp <stem>.scp
+     <stem>.core.pbp`.
+
+  `<stem>.cake.opb` (also when a later step fails) and `<stem>.core.pbp` are
+  added to the files panel. The certificate shows CakePB-CP's verdict
+  (`s VERIFIED …`; for an optimisation problem, bounds on the objective as
+  written), the model and kernel proof it checked with their SHA-256, the
+  time, and which `cake_pb_cp` checked it; on a failure, the step and its
+  messages. Certificates are kept per stem for the page's session; one
+  whose model or proof has changed since is greyed as stale. Certify checks
+  the files, not proof edits made in the REPL.
+- **Encodings:** `<stem>.opb` (cps) and `<stem>.cake.opb` (CakePB-CP)
+  compared constraint by constraint (`compare/opb.js`, in
+  `compare-worker.js`; it stands in for OPBDiff). Constraints are paired by
+  label (unlabelled ones by normal form) and compared in normal form: only
+  `>=` (a `<=` negated, an `=` as both directions), negative coefficients
+  written as negated literals, one term per variable, no zero terms,
+  coefficients saturated and divided by their common divisor, terms
+  sorted. Each is the same, differs, or only in one; the objective is
+  compared the same way, and `preserved:` as a set. The list shows the
+  differences (or all rows), filtered by label; clicking a row shows both
+  as written and in normal form.
+- **Proofs:** `<stem>.pbp` and the kernel proof `<stem>.core.pbp`, each
+  with its lines, size, rules used (counted) and conclusion, compared step
+  by step (`compare/pbp.js`, in `compare-worker.js`). A step is a
+  statement with any subproof it opens; the header, `f N ;`, comments
+  (`*`, `%`) and `qed` lines are not steps, and `del`, `delc`, `deld`
+  and `delr` are one rule. Steps are paired in order by rule, skipping
+  steps on one side where that brings the rules back in line. A pair is:
+  - **same:** the same constraint in normal form (`rup`, `red`, `a`,
+    `ia`, `pbc`, `e`), the same solution (`sol`, `soli`, `solx`: cps's
+    literals all in the kernel proof's full assignment), the same
+    `output`, `conclusion` or `end` without hints, or the same
+    constraints named (`pol`, `del`: below);
+  - **rewritten:** the same constraint by another rule (`red` as `rup`);
+  - **same rule:** a `pol` or `del` when `<stem>.cake.opb` is not in the
+    files panel, or another rule with nothing to compare;
+  - **differs**, or **only cps** / **only kernel** for a step on one side.
+
+  cps's proof names constraints by label, the kernel proof by ID. The
+  encoding's constraints (`<stem>.cake.opb`) have IDs 1 to N in order (an
+  `=` takes two); each constraint the kernel proof derives takes the next:
+  `rup`, `pol`, `a`, `ia`, `pbc`, `dom`, `solx` and `soli` one, and a
+  `red` or `dom` with a subproof one for its negation as the subproof
+  opens, one for each `proofgoal`'s, and its own as it closes. A cps label
+  is the ID of the kernel step paired with the latest cps step carrying it,
+  or else of the encoding's constraint with that label; a `pol`'s terms
+  must then be the kernel's, and a `del`'s IDs the kernel's. The detail
+  shows cps's step with IDs for its labels (`@x?`: a label with no ID).
+
+  The summary says where the kernel proof stops when VeriPB stopped
+  elaborating. The list shows the differences (or all rows), filtered by
+  rule or text; clicking a row shows both steps with their line numbers and
+  subproofs, and what was compared. Steps are highlighted (literals; the
+  `@label` before the rule, naming the constraint the step derives, in the
+  label colour; constraints referred to, by label in cps's proof or by ID
+  in the kernel proof, in the ID colour, so the two match; and the rule
+  coloured by family: `rup`-like,
+  `red`, `pol`, solutions, `del`, `output`/`conclusion`/`end`, from the
+  theme's colours). Two options, remembered in the browser:
+  - **subproof lines:** each step's subproof lines on rows of their own
+    under it, indented by depth, blank on the side without them: VeriPB's
+    elaboration writes out the subproofs of `red` steps that cps leaves
+    for the checker to find, so cps's proof has no lines there;
+  - **tint by rule:** each row (and its subproof lines) tinted faintly by
+    its rule's colour (on by default).
+
 How it works:
 - **Shell:** `index.html`, `style.css` and `shell.js` provide the tab bar,
-  status line, resource usage and files panel. Both tabs are mounted at
-  start, each in its own element, and hidden rather than unmounted. The
-  files panel's files live in the Verify tab's worker; the Solver tab reads
-  and adds them through the shell. Interfaces: `web/shell.js` (Verify) and
-  `web/modes/solver.js`.
+  status line, resource usage and files panel. All three tabs are mounted
+  at start, each in its own element, and hidden rather than unmounted. The
+  files panel's files live in the Verify tab's worker; the Solve and
+  Certify tabs read and add them through the shell. The shell owns the
+  certification (`modes/certification.js`): the Certify tab runs it, the
+  Verify tab shows its status. Interfaces: `web/shell.js` (Verify),
+  `web/modes/solver.js` and `web/modes/certify.js`.
 - **Verify tab (enhanced mode):** `modes/repl-client.js` starts
   `repl-worker.js`, a module Web Worker. The worker compiles `pkg/repl.wasm`
   and `pkg/veripb.wasm`, then runs the REPL through `host.js`.
@@ -574,7 +672,7 @@ How it works:
     `vr_find`; Links asks `vr_line_ids` for the lines on screen; the Vim
     editor reads lines from the Proof pane's rows, plus its own edits until
     a fetch includes them.
-- **Solver tab:** `modes/solver.js` starts `solver-worker.js`, a module Web
+- **Solve tab:** `modes/solver.js` starts `solver-worker.js`, a module Web
   Worker, on the first solve. For each solve it runs `pkg/cps.wasm` with
   `host.js`'s `runCommand` on a fresh in-memory filesystem holding only the
   model, posts cps's stdout and stderr lines in batches as they come, then
@@ -583,8 +681,9 @@ How it works:
   worker of their own so a solve does not hold them up: `cps --check
   --json` (`pkg/cps.wasm`) on the model, its JSON posted back; an answer for
   text since changed is dropped. It also asks once for `cps --constraints
-  --json`, for completion and signatures. Certify (Verify tab,
-  `modes/certification.js`) runs in `certify-worker.js`: it posts the
+  --json`, for completion and signatures.
+- **Certify tab:** certification (`modes/certification.js`) runs in
+  `certify-worker.js`: it posts the
   model to `api/cake/encode`, runs `pkg/veripb.wasm` with `runCommand` (the
   kernel proof watched against the service's proof limit), then posts the
   model and kernel proof to `api/cake/check`.
@@ -609,6 +708,7 @@ node web/test/host-check.mjs     # host.js's fixes to the WASI shim's in-memory 
 node web/test/solver-check.mjs   # pkg/cps.wasm on pkg/models: its proofs verify with pkg/veripb.wasm; output as native cps with CPS=<cps>; cps --check's problems; cps --constraints; runCommand's watch limit
 node web/test/refs-check.mjs     # which words of a proof line are constraint refs (modes/refs.js)
 node web/test/teach-check.mjs    # plain-English explanations: sample lines, and a sweep of veripb's correct instances
+node web/test/compare-check.mjs  # compare/opb.js and compare/pbp.js; with CPS and CAKE_PB_CP, the examples encoded both ways, and with VERIPB their proofs elaborated and compared step by step (GCS_SCP_CASES: every case)
 CHROME=<chrome> [PLAYWRIGHT_CORE=<dir>] node web/test/browser-smoke.mjs [url]   # the page in a browser
 ```
 
@@ -635,13 +735,20 @@ a verify run, example files and double-click `:load`, the
 pane titles and statuses, the database filter, breakpoints, a splitter drag
 remembered across a reload, Tab completion, `:theme`, the transcript, and the Extras
 tab (objective bounds, `:check` verdict), the Preserved tab, the pane filters,
-and the size limits on added files; then the Solver tab: an example solved,
+and the size limits on added files; then the Solve tab: an example solved,
 the result filter, Verify into the REPL and `:check`, the model kept across
 tabs, Verify going stale after an edit, and a broken model's error. With the
-CakePB-CP service it runs Certify (Verify tab, after Debug) on an optimum
-and an unsatisfiable model, checks the Extras certificate going stale when
-the proof is rewritten, and Certify disabled for a formula without a
-model; without the service, Certify is hidden.
+CakePB-CP service, through the Certify tab (opened by Certify ▸ in Solve and
+Verify and by Extras' link), it certifies an optimum and an unsatisfiable model, checks
+that the constraints match and the proof steps line up, the certificate going
+stale in Certify and in Extras when the proof is rewritten, and Certify
+disabled for a stem without a model. With or without it, the pipeline's
+four lines, and Verify checking the proof against cps's encoding (stale
+too when the proof is rewritten, with the service). Without the service, there is no
+Certify button, an added CakePB-CP encoding is still compared, and the
+Proofs view says it needs the kernel proof. Last, a model added to the
+files panel is solved, verified and (with the service) certified from the
+Certify tab.
 
 ## CakePB-CP service
 
@@ -649,7 +756,7 @@ model; without the service, Certify is hidden.
 (`cake_pb_cp`), the formally verified checker from
 [CakePB](https://gitlab.com/MIAOresearch/software/cakepb), which has no
 WebAssembly build. It runs only `cake_pb_cp`. cps and VeriPB, which are
-not verified, run in the browser (Certify in the Verify tab, above). The
+not verified, run in the browser (the Certify tab, above). The
 verdict rests on `cake_pb_cp` alone: it reads the model and the kernel
 proof itself, encodes the model itself, and checks the proof against that
 encoding.

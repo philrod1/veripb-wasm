@@ -18,7 +18,6 @@ import { createLinks } from "./links.js";
 import { createVim } from "./vim.js";
 import { createVirtualList } from "./vlist.js";
 import { createLineList } from "./linelist.js";
-import { createCertification } from "./certification.js";
 import { bytes } from "../resources.js";
 
 const LAYOUT_KEY = "veripb-repl-enhanced-layout";
@@ -183,18 +182,7 @@ export function mount(root, host) {
       if (full && !full.database?.pending) applyState(full);
     }, 600);
   }
-  // The files panel's names (Certify needs the model and proof there).
-  let fileNames = new Set();
-  let certification = null;
-  const client = connectReplWorker({
-    ...host,
-    setFiles(list) {
-      fileNames = new Set(list.map((f) => f.name));
-      host.setFiles(list);
-      certification?.filesChanged();
-      commandBar?.update();
-    },
-  }, {
+  const client = connectReplWorker(host, {
     what: "REPL",
     // A summary with `database: {pending}` comes first: the panes but the
     // Database take it at once; the full one follows.
@@ -224,15 +212,7 @@ export function mount(root, host) {
     setCommands(commands.filter((c) => !c.mode).map((c) => c.name));
     commandBar.describe(commands);
   });
-  certification = createCertification({
-    getFile: client.getFile,
-    putFile: client.putFile,
-    solved: (stem) => host.solved?.(stem) ?? null,
-    onChange() {
-      commandBar?.update();
-      renderCertification();
-    },
-  });
+  host.certification.onChange(() => renderCertification());
   let commandBar = null;
   const view = new OutputView({
     complete: (text) => client.complete(text),
@@ -283,9 +263,8 @@ export function mount(root, host) {
   // Debug, enabled with a formula loaded; at debug>, Step, Back, Continue and
   // Done. Only while the REPL is idle. Tooltips are the commands' usage and
   // summary from veripb-repl (help::COMMANDS, debug::MODE_VOCABULARY).
-  // After Debug, Certify (certification.js), not a REPL command: shown when
-  // the CakePB-CP service answers, enabled when the formula's model and proof
-  // are at hand; it opens the Extras tab, which shows its progress.
+  // At the right, Certify ▸, not a REPL command: it opens the Certify tab on
+  // the loaded formula's stem (host.certify), as Verify ▸ in the Solve tab.
   commandBar = (() => {
     const sets = {
       pbp: [["verify", "Verify"], ["check", "Check"], ["undo", "Undo"], ["debug", "Debug"]],
@@ -300,12 +279,10 @@ export function mount(root, host) {
       });
       return button;
     }));
-    const certify = el("button", { type: "button", className: "cmd", textContent: "Certify", disabled: true, hidden: true });
+    const certify = el("button", { type: "button", className: "cmd handoff", textContent: "Certify ▸", disabled: true });
     certify.addEventListener("click", () => {
       const stem = formulaStem();
-      if (!stem) return;
-      selectTab("extras");
-      certification.certify(stem);
+      if (stem) host.certify(stem);
     });
     const element = el("div", { className: "cmd-bar", role: "toolbar" }, ...buttons, certify);
     element.setAttribute("aria-label", "Commands");
@@ -319,13 +296,10 @@ export function mount(root, host) {
           button.disabled = !enabled;
         }
         const stem = formulaStem();
-        const missing = stem ? certification?.missing(stem, fileNames) : "Certify needs a formula <stem>.opb";
-        const running = certification?.running();
-        certify.hidden = debugging || !certification?.available();
-        certify.disabled = !enabled || !!missing || !!running;
-        certify.title = running ? `Certifying ${running}: see the Extras tab`
-          : missing ? `${missing}.`
-          : `Check ${stem}.pbp for the model ${stem}.scp with CakePB-CP, the verified checker (progress and result in Extras)`;
+        certify.hidden = debugging;
+        certify.disabled = !stem;
+        certify.title = stem ? `Open the Certify tab on ${stem}: CakePB-CP's check, and its encoding and kernel proof compared with ${stem}.opb and ${stem}.pbp`
+          : "Load a formula <stem>.opb first: Certify ▸ opens the Certify tab on its stem";
       },
       describe(commands) {
         for (const button of buttons) {
@@ -718,14 +692,25 @@ export function mount(root, host) {
     ));
   }
 
-  // The loaded formula's stem: `x` for x.opb.
+  // The loaded formula's stem: `x` for x.opb, and for CakePB-CP's x.cake.opb.
   function formulaStem() {
-    return state?.formula?.name.match(/^(.+)\.opb$/i)?.[1] ?? null;
+    return state?.formula?.name.match(/^(.+?)(\.cake)?\.opb$/i)?.[1] ?? null;
   }
-  // Certify's progress or certificate for the loaded formula (certification.js).
+  // The loaded formula's certification (certification.js), in one line, and
+  // a link to the Certify tab, which runs it and shows the certificate.
   function renderCertification() {
     const target = extrasPanel.querySelector(".extra-certification");
-    if (target && state?.formula) target.replaceWith(certification.section(formulaStem(), fileNames));
+    if (!target || !state?.formula) return;
+    const stem = formulaStem();
+    const section = el("section", { className: "extra extra-certification", hidden: !stem });
+    if (stem) {
+      const { state: certified, text } = host.certification.status(stem);
+      const open = el("button", { type: "button", className: "link-button", textContent: "Open in Certify" });
+      open.addEventListener("click", () => host.certify(stem));
+      section.append(el("h3", { textContent: "Certification (CakePB-CP)" }),
+        el("p", { className: `cert-status ${certified}`, textContent: text }), open);
+    }
+    target.replaceWith(section);
   }
 
   // Counts from the session state; no veripb run.
@@ -1571,6 +1556,7 @@ export function mount(root, host) {
     run: (command) => view.run(command),
     note: (text) => view.append(text, "note"),
     focus: () => view.focus(),
+    formulaStem,
     unmount() {
       client.terminate();
       links?.destroy();
